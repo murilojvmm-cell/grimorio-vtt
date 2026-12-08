@@ -1,4 +1,4 @@
-const BASE_URL = import.meta.env.VITE_API_URL || 'https://grimorio-api-production-db5a6752.up.railway.app';
+const BASE_URL = import.meta.env.VITE_API_URL || 'https://grimorio-api-production-df08eb40.up.railway.app';
 const API_URL = `${BASE_URL}/api/mesas`;
 const AUTH_URL = `${BASE_URL}/api/auth`;
 
