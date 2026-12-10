@@ -7,6 +7,7 @@ export interface UsuarioDTO {
   nome: string;
   login: string;
   papel: 'JOGADOR' | 'MESTRE';
+  avatarUrl?: string;
 }
 
 export interface CampanhaDTO {
@@ -15,6 +16,31 @@ export interface CampanhaDTO {
   sistemaBase: 'SOMA_2D6' | 'MAIOR_D20';
   mestreNome: string;
   codigoConvite: string;
+}
+
+export interface PersonagemDTO {
+  id?: number;
+  nome: string;
+  jogadorNome: string;
+  classeOuArquetipo?: string;
+  pvAtual: number;
+  pvMax: number;
+  peAtual?: number;
+  peMax?: number;
+  sanAtual?: number;
+  sanMax?: number;
+  atributosJson: string;
+  periciasJson: string;
+  inventarioJson?: string;
+  anotacoes?: string;
+}
+
+export interface RolagemDTO {
+  id?: number;
+  autor: string;
+  descricao: string;
+  resultado: string;
+  criadoEm?: string;
 }
 
 export const authApi = {
@@ -46,6 +72,20 @@ export const authApi = {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.erro || 'Login ou senha inválidos');
+    return data;
+  },
+
+  async atualizarPerfil(
+    id: number,
+    dados: { nome?: string; senha?: string; avatarUrl?: string }
+  ): Promise<UsuarioDTO> {
+    const res = await fetch(`${AUTH_URL}/perfil/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.erro || 'Erro ao atualizar perfil');
     return data;
   }
 };
@@ -83,6 +123,7 @@ export const mesaApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
+    if (!res.ok) throw new Error('Erro ao salvar ficha');
     return res.json();
   },
 
