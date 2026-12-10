@@ -23,7 +23,7 @@ interface ItemEquipamento {
 }
 
 interface ItemMural {
-  id: number;
+  id?: number;
   titulo: string;
   descricao: string;
 }
@@ -39,7 +39,6 @@ interface DadosFichaCompleta {
   anotacoes: string;
 }
 
-// Lê exatamente os campos de RolagemHistorico.java (personagem, rotulo, formula, dadosRolados, total, faixa2d6)
 function normalizarRolagem(raw: Record<string, unknown>): RolagemDTO {
   const autor = String(
     raw.personagem ?? raw.autor ?? raw.donoNome ?? 'Jogador'
@@ -67,7 +66,14 @@ function normalizarRolagem(raw: Record<string, unknown>): RolagemDTO {
   };
 }
 
-// Lê exatamente os campos de Personagem.java (donoNome, pvAtual, pvMax, recursoAtual, recursoMax, dadosJson)
+function normalizarItemMural(raw: Record<string, unknown>): ItemMural {
+  return {
+    id: typeof raw.id === 'number' ? raw.id : undefined,
+    titulo: String(raw.titulo ?? raw.nome ?? 'Sem título'),
+    descricao: String(raw.descricao ?? raw.conteudo ?? raw.texto ?? ''),
+  };
+}
+
 function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>): DadosFichaCompleta {
   let extras: Record<string, unknown> = {};
   if (typeof p.dadosJson === 'string' && p.dadosJson.trim().startsWith('{')) {
@@ -201,26 +207,77 @@ export function App() {
   const [feedbackFicha, setFeedbackFicha] = useState('');
   const fichaCarregadaRef = useRef(false);
 
-  // Visão do Mestre: Jogador selecionado para inspecionar ficha completa
+  // Visão do Mestre: Jogador selecionado para inspecionar ficha completa (controlado com ref para não reabrir após fechar)
   const [fichaInspecionada, setFichaInspecionada] = useState<PersonagemDTO | null>(null);
+  const fichaInspecionadaIdRef = useRef<number | string | null>(null);
 
-  // Alerta Flutuante de Rolagem em Tempo Real (estático, sem animação pulando)
+  const abrirInspecaoFicha = (p: PersonagemDTO) => {
+    fichaInspecionadaIdRef.current = p.id ?? p.nome;
+    setFichaInspecionada(p);
+  };
+
+  const fecharInspecaoFicha = () => {
+    fichaInspecionadaIdRef.current = null;
+    setFichaInspecionada(null);
+  };
+
+  // Alerta Flutuante de Rolagem em Tempo Real (estático)
   const [alertaRolagem, setAlertaRolagem] = useState<RolagemDTO | null>(null);
   const ultimaRolagemIdRef = useRef<number | string | null>(null);
 
   // Pistas e Compêndio
   const [novaPistaTitulo, setNovaPistaTitulo] = useState('');
   const [novaPistaDesc, setNovaPistaDesc] = useState('');
+  const [salvandoPista, setSalvandoPista] = useState(false);
+  const [feedbackPista, setFeedbackPista] = useState('');
+
   const [novoCompTitulo, setNovoCompTitulo] = useState('');
   const [novoCompDesc, setNovoCompDesc] = useState('');
+  const [salvandoComp, setSalvandoComp] = useState(false);
+  const [feedbackComp, setFeedbackComp] = useState('');
 
   const selecionarCampanha = (novaCampanha: CampanhaDTO | null) => {
     setCampanha(novaCampanha);
     fichaCarregadaRef.current = false;
+    fecharInspecaoFicha();
     if (novaCampanha) {
       localStorage.setItem('wdp_campanha', JSON.stringify(novaCampanha));
     } else {
       localStorage.removeItem('wdp_campanha');
+    }
+  };
+
+  const sincronizarEstadoMesa = async (campanhaId: number) => {
+    const estado = await mesaApi.buscarEstado(campanhaId);
+    const listaPersonagens: PersonagemDTO[] = estado.personagens || [];
+    const listaPistasBruta: Record<string, unknown>[] = estado.pistas || [];
+    const listaCompBruta: Record<string, unknown>[] = estado.compendio || [];
+    const listaRolagensBruta: Record<string, unknown>[] = estado.rolagens || [];
+    const listaRolagens: RolagemDTO[] = listaRolagensBruta.map(normalizarRolagem);
+
+    setPersonagens(listaPersonagens);
+    setPistas(listaPistasBruta.map(normalizarItemMural));
+    setCompendio(listaCompBruta.map(normalizarItemMural));
+    setRolagens(listaRolagens);
+
+    // Só atualiza a ficha aberta se ela ainda estiver aberta (ref !== null)
+    const chaveAberta = fichaInspecionadaIdRef.current;
+    if (chaveAberta !== null) {
+      const atualizada = listaPersonagens.find(
+        (p) => (p.id ?? p.nome) === chaveAberta
+      );
+      if (atualizada) setFichaInspecionada(atualizada);
+    }
+
+    // Dispara banner de destaque no topo se houver nova rolagem
+    if (listaRolagens.length > 0) {
+      const maisRecente = listaRolagens[listaRolagens.length - 1];
+      const chave =
+        maisRecente.id ?? `${maisRecente.autor}-${maisRecente.resultado}-${listaRolagens.length}`;
+      if (ultimaRolagemIdRef.current !== null && ultimaRolagemIdRef.current !== chave) {
+        setAlertaRolagem(maisRecente);
+      }
+      ultimaRolagemIdRef.current = chave;
     }
   };
 
@@ -230,36 +287,7 @@ export function App() {
 
     const carregar = async () => {
       try {
-        const estado = await mesaApi.buscarEstado(campanha.id);
-        const listaPersonagens: PersonagemDTO[] = estado.personagens || [];
-        const listaRolagensBruta: Record<string, unknown>[] = estado.rolagens || [];
-        const listaRolagens: RolagemDTO[] = listaRolagensBruta.map(normalizarRolagem);
-
-        setPersonagens(listaPersonagens);
-        setPistas(estado.pistas || []);
-        setCompendio(estado.compendio || []);
-        setRolagens(listaRolagens);
-
-        // Atualiza a ficha inspecionada pelo Mestre caso o jogador edite algo ao vivo
-        if (fichaInspecionada) {
-          const atualizada = listaPersonagens.find(
-            (p) =>
-              (p.id && p.id === fichaInspecionada.id) ||
-              p.nome === fichaInspecionada.nome
-          );
-          if (atualizada) setFichaInspecionada(atualizada);
-        }
-
-        // Dispara banner de destaque no topo se houver nova rolagem
-        if (listaRolagens.length > 0) {
-          const maisRecente = listaRolagens[listaRolagens.length - 1];
-          const chave =
-            maisRecente.id ?? `${maisRecente.autor}-${maisRecente.resultado}-${listaRolagens.length}`;
-          if (ultimaRolagemIdRef.current !== null && ultimaRolagemIdRef.current !== chave) {
-            setAlertaRolagem(maisRecente);
-          }
-          ultimaRolagemIdRef.current = chave;
-        }
+        await sincronizarEstadoMesa(campanha.id);
       } catch (e) {
         console.error(e);
       }
@@ -268,7 +296,7 @@ export function App() {
     carregar();
     const timer = setInterval(carregar, 3000);
     return () => clearInterval(timer);
-  }, [campanha, fichaInspecionada]);
+  }, [campanha]);
 
   // Auto-esconde o banner flutuante após 7 segundos
   useEffect(() => {
@@ -459,8 +487,7 @@ export function App() {
       if (salva?.id) setFichaId(salva.id);
       fichaCarregadaRef.current = true;
 
-      const estadoAtualizado = await mesaApi.buscarEstado(campanha.id);
-      setPersonagens(estadoAtualizado.personagens || []);
+      await sincronizarEstadoMesa(campanha.id);
       setFeedbackFicha('Ficha salva e sincronizada com o Mestre!');
       setTimeout(() => setFeedbackFicha(''), 4000);
     } catch (err: unknown) {
@@ -472,7 +499,71 @@ export function App() {
     }
   };
 
-  // Rola e envia exatamente os campos de RolagemHistorico.java (personagem, rotulo, formula, dadosRolados, total, faixa2d6)
+  // Salvar Pista (Mestre) e atualizar para todos imediatamente
+  const handleAdicionarPista = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!campanha || !novaPistaTitulo.trim()) return;
+    setSalvandoPista(true);
+    setFeedbackPista('');
+    try {
+      const tituloLimpo = novaPistaTitulo.trim();
+      const descLimpa = novaPistaDesc.trim();
+      await mesaApi.salvarPista(campanha.id, {
+        titulo: tituloLimpo,
+        descricao: descLimpa,
+        conteudo: descLimpa,
+        texto: descLimpa,
+        revelada: true,
+        visivelJogadores: true,
+      } as unknown as { titulo: string; descricao: string; revelada: boolean });
+
+      setNovaPistaTitulo('');
+      setNovaPistaDesc('');
+      await sincronizarEstadoMesa(campanha.id);
+      setFeedbackPista('Pista adicionada e visível para os jogadores!');
+      setTimeout(() => setFeedbackPista(''), 3500);
+    } catch (err: unknown) {
+      setFeedbackPista(
+        err instanceof Error ? `Erro ao salvar pista: ${err.message}` : 'Erro ao salvar pista.'
+      );
+    } finally {
+      setSalvandoPista(false);
+    }
+  };
+
+  // Salvar Item no Compêndio (Mestre) e atualizar para todos imediatamente
+  const handleSalvarCompendio = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!campanha || !novoCompTitulo.trim()) return;
+    setSalvandoComp(true);
+    setFeedbackComp('');
+    try {
+      const tituloLimpo = novoCompTitulo.trim();
+      const descLimpa = novoCompDesc.trim();
+      await mesaApi.salvarItemCompendio(campanha.id, {
+        titulo: tituloLimpo,
+        nome: tituloLimpo,
+        descricao: descLimpa,
+        conteudo: descLimpa,
+        texto: descLimpa,
+        categoria: 'Geral',
+      } as unknown as { titulo: string; descricao: string });
+
+      setNovoCompTitulo('');
+      setNovoCompDesc('');
+      await sincronizarEstadoMesa(campanha.id);
+      setFeedbackComp('Item salvo no Compêndio da campanha!');
+      setTimeout(() => setFeedbackComp(''), 3500);
+    } catch (err: unknown) {
+      setFeedbackComp(
+        err instanceof Error ? `Erro ao salvar no compêndio: ${err.message}` : 'Erro ao salvar no compêndio.'
+      );
+    } finally {
+      setSalvandoComp(false);
+    }
+  };
+
+  // Rola e envia exatamente os campos de RolagemHistorico.java
   const rolarTeste = async (rotulo: string, bonusAtual: number, qtdDados = 1) => {
     if (!campanha || !usuario) return;
     const bonusNumerico = Number(bonusAtual) || 0;
@@ -923,7 +1014,7 @@ export function App() {
   // ==================== TELA 3: MESA ATIVA (WHITE DARK PLACE) ====================
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      {/* BANNER FLUTUANTE DE ROLAGEM NO TOPO (ESTÁTICO, SEM PULAR) */}
+      {/* BANNER FLUTUANTE DE ROLAGEM NO TOPO */}
       {alertaRolagem && (
         <div className="fixed top-4 right-4 left-4 z-50 mx-auto max-w-lg rounded-2xl border-2 border-red-500 bg-zinc-900/95 p-4 shadow-[0_0_25px_rgba(239,68,68,0.4)] backdrop-blur">
           <div className="flex items-center justify-between">
@@ -1013,7 +1104,7 @@ export function App() {
                 abaAtiva === 'PISTAS' ? 'bg-red-600 text-white' : 'bg-zinc-900 text-zinc-400'
               }`}
             >
-              Pistas
+              Pistas ({pistas.length})
             </button>
             <button
               onClick={() => setAbaAtiva('COMPENDIO')}
@@ -1021,7 +1112,7 @@ export function App() {
                 abaAtiva === 'COMPENDIO' ? 'bg-red-600 text-white' : 'bg-zinc-900 text-zinc-400'
               }`}
             >
-              Compêndio
+              Compêndio ({compendio.length})
             </button>
           </div>
 
@@ -1296,7 +1387,7 @@ export function App() {
                     return (
                       <div
                         key={p.id || index}
-                        onClick={() => usuario.papel === 'MESTRE' && setFichaInspecionada(p)}
+                        onClick={() => usuario.papel === 'MESTRE' && abrirInspecaoFicha(p)}
                         className={`rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 transition ${
                           usuario.papel === 'MESTRE'
                             ? 'cursor-pointer hover:border-red-600 hover:bg-zinc-900'
@@ -1352,15 +1443,28 @@ export function App() {
           {/* ABA 3: PISTAS */}
           {abaAtiva === 'PISTAS' && (
             <div className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5">
-              <h2 className="text-lg font-bold">Mural de Pistas</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold">Mural de Pistas</h2>
+                {feedbackPista && (
+                  <span
+                    className={`text-xs font-semibold ${
+                      feedbackPista.startsWith('Erro') ? 'text-red-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {feedbackPista}
+                  </span>
+                )}
+              </div>
+
               {usuario.papel === 'MESTRE' && (
-                <div className="flex flex-wrap gap-2">
+                <form onSubmit={handleAdicionarPista} className="flex flex-wrap gap-2">
                   <input
                     type="text"
                     placeholder="Título da pista"
                     value={novaPistaTitulo}
                     onChange={(e) => setNovaPistaTitulo(e.target.value)}
                     className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                    required
                   />
                   <input
                     type="text"
@@ -1370,45 +1474,64 @@ export function App() {
                     className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
                   />
                   <button
-                    onClick={async () => {
-                      if (!novaPistaTitulo.trim()) return;
-                      await mesaApi.salvarPista(campanha.id, {
-                        titulo: novaPistaTitulo,
-                        descricao: novaPistaDesc,
-                        revelada: true,
-                      });
-                      setNovaPistaTitulo('');
-                      setNovaPistaDesc('');
-                    }}
-                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold"
+                    type="submit"
+                    disabled={salvandoPista}
+                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold hover:bg-red-700 disabled:opacity-50"
                   >
-                    Adicionar Pista
+                    {salvandoPista ? 'Salvando...' : 'Adicionar Pista'}
                   </button>
+                </form>
+              )}
+
+              {pistas.length === 0 ? (
+                <p className="py-4 text-center text-xs text-zinc-500">
+                  Nenhuma pista revelada nesta campanha ainda.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {pistas.map((pista, idx) => (
+                    <div
+                      key={pista.id || idx}
+                      className="rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                    >
+                      <h4 className="text-sm font-bold text-white">{pista.titulo}</h4>
+                      {pista.descricao && (
+                        <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-400">
+                          {pista.descricao}
+                        </p>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
-              <div className="space-y-2">
-                {pistas.map((pista) => (
-                  <div key={pista.id} className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
-                    <h4 className="text-sm font-bold">{pista.titulo}</h4>
-                    <p className="text-xs text-zinc-400">{pista.descricao}</p>
-                  </div>
-                ))}
-              </div>
             </div>
           )}
 
           {/* ABA 4: COMPÊNDIO */}
           {abaAtiva === 'COMPENDIO' && (
             <div className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5">
-              <h2 className="text-lg font-bold">Compêndio da Campanha</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold">Compêndio da Campanha</h2>
+                {feedbackComp && (
+                  <span
+                    className={`text-xs font-semibold ${
+                      feedbackComp.startsWith('Erro') ? 'text-red-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {feedbackComp}
+                  </span>
+                )}
+              </div>
+
               {usuario.papel === 'MESTRE' && (
-                <div className="flex flex-wrap gap-2">
+                <form onSubmit={handleSalvarCompendio} className="flex flex-wrap gap-2">
                   <input
                     type="text"
                     placeholder="Título / Regra / Item"
                     value={novoCompTitulo}
                     onChange={(e) => setNovoCompTitulo(e.target.value)}
                     className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                    required
                   />
                   <input
                     type="text"
@@ -1418,29 +1541,36 @@ export function App() {
                     className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
                   />
                   <button
-                    onClick={async () => {
-                      if (!novoCompTitulo.trim()) return;
-                      await mesaApi.salvarItemCompendio(campanha.id, {
-                        titulo: novoCompTitulo,
-                        descricao: novoCompDesc,
-                      });
-                      setNovoCompTitulo('');
-                      setNovoCompDesc('');
-                    }}
-                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold"
+                    type="submit"
+                    disabled={salvandoComp}
+                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold hover:bg-red-700 disabled:opacity-50"
                   >
-                    Salvar no Compêndio
+                    {salvandoComp ? 'Salvando...' : 'Salvar no Compêndio'}
                   </button>
+                </form>
+              )}
+
+              {compendio.length === 0 ? (
+                <p className="py-4 text-center text-xs text-zinc-500">
+                  Nenhum registro no compêndio ainda.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {compendio.map((item, idx) => (
+                    <div
+                      key={item.id || idx}
+                      className="rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                    >
+                      <h4 className="text-sm font-bold text-white">{item.titulo}</h4>
+                      {item.descricao && (
+                        <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-400">
+                          {item.descricao}
+                        </p>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
-              <div className="space-y-2">
-                {compendio.map((item) => (
-                  <div key={item.id} className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
-                    <h4 className="text-sm font-bold">{item.titulo}</h4>
-                    <p className="text-xs text-zinc-400">{item.descricao}</p>
-                  </div>
-                ))}
-              </div>
             </div>
           )}
         </main>
@@ -1508,8 +1638,14 @@ export function App() {
           const entradasPericias = Object.entries(dados.pericias);
 
           return (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-              <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-red-800/50 bg-zinc-950 p-6 text-zinc-100 shadow-2xl">
+            <div
+              onClick={fecharInspecaoFicha}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-red-800/50 bg-zinc-950 p-6 text-zinc-100 shadow-2xl"
+              >
                 <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-red-500">
@@ -1522,7 +1658,8 @@ export function App() {
                     </p>
                   </div>
                   <button
-                    onClick={() => setFichaInspecionada(null)}
+                    type="button"
+                    onClick={fecharInspecaoFicha}
                     className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-300 hover:text-white"
                   >
                     Fechar ✕
