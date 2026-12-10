@@ -28,20 +28,37 @@ interface ItemMural {
   descricao: string;
 }
 
-// Normaliza qualquer formato de rolagem vindo do backend Java
+interface DadosFichaCompleta {
+  jogadorNome: string;
+  classeOuArquetipo: string;
+  sanAtual: number;
+  sanMax: number;
+  atributos: AtributosFicha;
+  pericias: Record<string, number>;
+  equipamentos: ItemEquipamento[];
+  anotacoes: string;
+}
+
+// Lê exatamente os campos de RolagemHistorico.java (personagem, rotulo, formula, dadosRolados, total, faixa2d6)
 function normalizarRolagem(raw: Record<string, unknown>): RolagemDTO {
   const autor = String(
-    raw.autor ?? raw.personagemOuJogador ?? raw.jogador ?? raw.nomeJogador ?? 'Jogador'
+    raw.personagem ?? raw.autor ?? raw.donoNome ?? 'Jogador'
   );
   const descricao = String(
-    raw.descricao ?? raw.teste ?? raw.pericia ?? raw.titulo ?? 'Rolagem de Dado'
+    raw.rotulo ?? raw.descricao ?? 'Rolagem de Dado'
   );
-  const resultado = String(
-    raw.resultado ??
-      (raw.detalhe && raw.valorFinal !== undefined
-        ? `${raw.detalhe} = ${raw.valorFinal}`
-        : raw.detalhe ?? raw.valorFinal ?? '')
-  );
+
+  let resultado = '';
+  if (raw.resultado) {
+    resultado = String(raw.resultado);
+  } else if (raw.dadosRolados !== undefined || raw.total !== undefined) {
+    const dados = raw.dadosRolados ? String(raw.dadosRolados) : '';
+    const formula = raw.formula ? `(${raw.formula}) ` : '';
+    const total = raw.total !== undefined ? `= ${raw.total}` : '';
+    const faixa = raw.faixa2d6 ? ` [${raw.faixa2d6}]` : '';
+    resultado = `${formula}${dados} ${total}${faixa}`.trim();
+  }
+
   return {
     id: typeof raw.id === 'number' ? raw.id : undefined,
     autor,
@@ -50,70 +67,49 @@ function normalizarRolagem(raw: Record<string, unknown>): RolagemDTO {
   };
 }
 
-// Extrai atributos, perícias e equipamentos mesmo se o backend usar nomes de campos antigos
-function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>) {
-  let dadosExtras: Record<string, unknown> = {};
-  const brutoFicha = p.fichaJson ?? p.dadosJson ?? p.conteudoJson;
-  if (typeof brutoFicha === 'string' && brutoFicha.trim().startsWith('{')) {
+// Lê exatamente os campos de Personagem.java (donoNome, pvAtual, pvMax, recursoAtual, recursoMax, dadosJson)
+function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>): DadosFichaCompleta {
+  let extras: Record<string, unknown> = {};
+  if (typeof p.dadosJson === 'string' && p.dadosJson.trim().startsWith('{')) {
     try {
-      dadosExtras = JSON.parse(brutoFicha);
+      extras = JSON.parse(p.dadosJson);
     } catch {
       // ignora JSON inválido
     }
   }
 
-  const parseObj = (val: unknown): Record<string, number> => {
-    if (!val) return {};
-    if (typeof val === 'object' && !Array.isArray(val)) return val as Record<string, number>;
-    if (typeof val === 'string' && val.trim().startsWith('{')) {
-      try {
-        return JSON.parse(val);
-      } catch {
-        return {};
-      }
-    }
-    return {};
+  const atributosPadrao: AtributosFicha = {
+    forca: 1,
+    agilidade: 1,
+    intelecto: 1,
+    vigor: 1,
+    presenca: 1,
   };
 
-  const parseArr = (val: unknown): ItemEquipamento[] => {
-    if (!val) return [];
-    if (Array.isArray(val)) return val as ItemEquipamento[];
-    if (typeof val === 'string' && val.trim().startsWith('[')) {
-      try {
-        return JSON.parse(val);
-      } catch {
-        return [];
-      }
-    }
-    return [];
+  const atributos =
+    extras.atributos && typeof extras.atributos === 'object'
+      ? { ...atributosPadrao, ...(extras.atributos as Partial<AtributosFicha>) }
+      : atributosPadrao;
+
+  const pericias =
+    extras.pericias && typeof extras.pericias === 'object'
+      ? (extras.pericias as Record<string, number>)
+      : {};
+
+  const equipamentos = Array.isArray(extras.equipamentos)
+    ? (extras.equipamentos as ItemEquipamento[])
+    : [];
+
+  return {
+    jogadorNome: String(p.donoNome ?? p.jogadorNome ?? extras.jogadorNome ?? 'Jogador'),
+    classeOuArquetipo: String(extras.classeOuArquetipo ?? p.classeOuArquetipo ?? ''),
+    sanAtual: Number(extras.sanAtual ?? p.sanAtual ?? 20),
+    sanMax: Number(extras.sanMax ?? p.sanMax ?? 20),
+    atributos,
+    pericias,
+    equipamentos,
+    anotacoes: String(extras.anotacoes ?? p.notaMestre ?? p.anotacoes ?? ''),
   };
-
-  const jogador = String(
-    p.jogadorNome ?? p.jogador ?? p.dono ?? p.usuarioNome ?? dadosExtras.jogadorNome ?? 'Jogador'
-  );
-
-  const atributosObj = {
-    ...parseObj(dadosExtras.atributos),
-    ...parseObj(p.atributos),
-    ...parseObj(p.atributosJson),
-  };
-
-  const periciasObj = {
-    ...parseObj(dadosExtras.pericias),
-    ...parseObj(p.pericias),
-    ...parseObj(p.periciasJson),
-  };
-
-  const itensArr = [
-    ...parseArr(dadosExtras.equipamentos),
-    ...parseArr(dadosExtras.inventario),
-    ...parseArr(p.equipamentos),
-    ...parseArr(p.inventarioJson),
-  ];
-
-  const notas = String(p.anotacoes ?? p.notas ?? dadosExtras.anotacoes ?? '');
-
-  return { jogador, atributosObj, periciasObj, itensArr, notas };
 }
 
 export function App() {
@@ -289,8 +285,8 @@ export function App() {
       const minha = lista.find((p) => {
         const dados = extrairDadosFicha(p);
         return (
-          dados.jogador.trim().toLowerCase() === usuario.nome.trim().toLowerCase() ||
-          dados.jogador.trim().toLowerCase() === usuario.login.trim().toLowerCase()
+          dados.jogadorNome.trim().toLowerCase() === usuario.nome.trim().toLowerCase() ||
+          dados.jogadorNome.trim().toLowerCase() === usuario.login.trim().toLowerCase()
         );
       });
       if (minha) {
@@ -298,23 +294,19 @@ export function App() {
         const dados = extrairDadosFicha(minha);
         setFichaId(minha.id);
         setNomePersonagem(minha.nome || '');
-        setClassePersonagem(minha.classeOuArquetipo || '');
+        setClassePersonagem(dados.classeOuArquetipo);
         setPvAtual(minha.pvAtual ?? 20);
         setPvMax(minha.pvMax ?? 20);
-        setPeAtual(minha.peAtual ?? 10);
-        setPeMax(minha.peMax ?? 10);
-        setSanAtual(minha.sanAtual ?? 20);
-        setSanMax(minha.sanMax ?? 20);
-        setAnotacoes(dados.notas);
-        if (Object.keys(dados.atributosObj).length > 0) {
-          setAtributos((prev) => ({ ...prev, ...dados.atributosObj }));
+        setPeAtual(Number(minha.recursoAtual ?? minha.peAtual ?? 10));
+        setPeMax(Number(minha.recursoMax ?? minha.peMax ?? 10));
+        setSanAtual(dados.sanAtual);
+        setSanMax(dados.sanMax);
+        setAtributos(dados.atributos);
+        if (Object.keys(dados.pericias).length > 0) {
+          setPericias((prev) => ({ ...prev, ...dados.pericias }));
         }
-        if (Object.keys(dados.periciasObj).length > 0) {
-          setPericias((prev) => ({ ...prev, ...dados.periciasObj }));
-        }
-        if (dados.itensArr.length > 0) {
-          setEquipamentos(dados.itensArr);
-        }
+        setEquipamentos(dados.equipamentos);
+        setAnotacoes(dados.anotacoes);
       }
     });
   }, [campanha, usuario]);
@@ -431,37 +423,39 @@ export function App() {
     }
   };
 
-  // Salvar Ficha Atualizada e recarregar lista imediatamente
+  // Salvar Ficha usando exatamente os campos da entidade Personagem.java
   const handleSalvarFicha = async () => {
     if (!campanha || !usuario) return;
     setSalvandoFicha(true);
     setFeedbackFicha('');
     try {
+      const dadosCompletos: DadosFichaCompleta = {
+        jogadorNome: usuario.nome,
+        classeOuArquetipo: classePersonagem,
+        sanAtual: Number(sanAtual),
+        sanMax: Number(sanMax),
+        atributos,
+        pericias,
+        equipamentos,
+        anotacoes,
+      };
+
       const payload = {
         id: fichaId,
         nome: nomePersonagem.trim() || usuario.nome,
-        jogadorNome: usuario.nome,
-        jogador: usuario.nome,
-        classeOuArquetipo: classePersonagem,
+        tipo: 'JOGADOR',
+        donoNome: usuario.nome,
         pvAtual: Number(pvAtual),
         pvMax: Number(pvMax),
-        peAtual: Number(peAtual),
-        peMax: Number(peMax),
-        sanAtual: Number(sanAtual),
-        sanMax: Number(sanMax),
-        atributosJson: JSON.stringify(atributos),
-        periciasJson: JSON.stringify(pericias),
-        inventarioJson: JSON.stringify(equipamentos),
-        fichaJson: JSON.stringify({
-          jogadorNome: usuario.nome,
-          atributos,
-          pericias,
-          equipamentos,
-          anotacoes,
-        }),
-        anotacoes,
+        recursoNome: 'PE',
+        recursoAtual: Number(peAtual),
+        recursoMax: Number(peMax),
+        iniciativa: Number(atributos.agilidade || 0),
+        notaMestre: anotacoes,
+        dadosJson: JSON.stringify(dadosCompletos),
       };
-      const salva = await mesaApi.salvarPersonagem(campanha.id, payload);
+
+      const salva = await mesaApi.salvarPersonagem(campanha.id, payload as unknown as PersonagemDTO);
       if (salva?.id) setFichaId(salva.id);
       fichaCarregadaRef.current = true;
 
@@ -478,55 +472,51 @@ export function App() {
     }
   };
 
-  // Rola sempre usando o valor ATUAL dos estados (atributos/pericias) e atualiza a lista na hora
+  // Rola e envia exatamente os campos de RolagemHistorico.java (personagem, rotulo, formula, dadosRolados, total, faixa2d6)
   const rolarTeste = async (rotulo: string, bonusAtual: number, qtdDados = 1) => {
     if (!campanha || !usuario) return;
     const bonusNumerico = Number(bonusAtual) || 0;
     const nomeAutor = nomePersonagem.trim()
       ? `${nomePersonagem} (${usuario.nome})`
       : usuario.nome;
+    const sinal = bonusNumerico >= 0 ? `+${bonusNumerico}` : `${bonusNumerico}`;
 
     if (campanha.sistemaBase === 'SOMA_2D6') {
       const d1 = Math.floor(Math.random() * 6) + 1;
       const d2 = Math.floor(Math.random() * 6) + 1;
       const total = d1 + d2 + bonusNumerico;
-      const sinal = bonusNumerico >= 0 ? `+${bonusNumerico}` : `${bonusNumerico}`;
-      const resultadoTexto = `2d6 (${d1}, ${d2}) ${sinal} = ${total}`;
+      const faixa = total >= 10 ? 'Sucesso Total' : total >= 7 ? 'Sucesso Parcial' : 'Falha';
 
       const payload = {
-        autor: nomeAutor,
-        personagemOuJogador: nomeAutor,
-        descricao: rotulo,
-        teste: rotulo,
-        resultado: resultadoTexto,
-        detalhe: resultadoTexto,
-        valorFinal: total,
+        personagem: nomeAutor,
+        rotulo,
+        formula: `2d6 ${sinal}`,
+        dadosRolados: `[${d1}, ${d2}]`,
+        total,
+        faixa2d6: faixa,
       };
       const normalizada = normalizarRolagem(payload);
       setAlertaRolagem(normalizada);
       setRolagens((prev) => [...prev, normalizada]);
-      await mesaApi.registrarRolagem(campanha.id, payload);
+      await mesaApi.registrarRolagem(campanha.id, payload as unknown as RolagemDTO);
     } else {
       const dadosQtd = Math.max(1, Number(qtdDados) || 1);
       const rolagensD20 = Array.from({ length: dadosQtd }, () => Math.floor(Math.random() * 20) + 1);
       const maior = Math.max(...rolagensD20);
       const total = maior + bonusNumerico;
-      const sinal = bonusNumerico >= 0 ? `+${bonusNumerico}` : `${bonusNumerico}`;
-      const resultadoTexto = `${dadosQtd}d20 [${rolagensD20.join(', ')}] ${sinal} = ${total}`;
 
       const payload = {
-        autor: nomeAutor,
-        personagemOuJogador: nomeAutor,
-        descricao: rotulo,
-        teste: rotulo,
-        resultado: resultadoTexto,
-        detalhe: resultadoTexto,
-        valorFinal: total,
+        personagem: nomeAutor,
+        rotulo,
+        formula: `${dadosQtd}d20 ${sinal}`,
+        dadosRolados: `[${rolagensD20.join(', ')}]`,
+        total,
+        faixa2d6: '',
       };
       const normalizada = normalizarRolagem(payload);
       setAlertaRolagem(normalizada);
       setRolagens((prev) => [...prev, normalizada]);
-      await mesaApi.registrarRolagem(campanha.id, payload);
+      await mesaApi.registrarRolagem(campanha.id, payload as unknown as RolagemDTO);
     }
   };
 
@@ -1298,9 +1288,11 @@ export function App() {
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
                   {personagens.map((p, index) => {
-                    const dadosCard = extrairDadosFicha(
-                      p as PersonagemDTO & Record<string, unknown>
-                    );
+                    const pRaw = p as PersonagemDTO & Record<string, unknown>;
+                    const dadosCard = extrairDadosFicha(pRaw);
+                    const peCardAtual = Number(pRaw.recursoAtual ?? p.peAtual ?? 0);
+                    const peCardMax = Number(pRaw.recursoMax ?? p.peMax ?? 0);
+
                     return (
                       <div
                         key={p.id || index}
@@ -1315,8 +1307,11 @@ export function App() {
                           <div>
                             <h3 className="text-base font-bold text-white">{p.nome}</h3>
                             <p className="text-xs text-zinc-400">
-                              Jogador: <strong className="text-zinc-200">{dadosCard.jogador}</strong>
-                              {p.classeOuArquetipo ? ` • ${p.classeOuArquetipo}` : ''}
+                              Jogador:{' '}
+                              <strong className="text-zinc-200">{dadosCard.jogadorNome}</strong>
+                              {dadosCard.classeOuArquetipo
+                                ? ` • ${dadosCard.classeOuArquetipo}`
+                                : ''}
                             </p>
                           </div>
                           {usuario.papel === 'MESTRE' && (
@@ -1336,13 +1331,13 @@ export function App() {
                           <div className="rounded-lg bg-zinc-950 p-2">
                             <span className="block text-[10px] text-amber-400">PE</span>
                             <strong>
-                              {p.peAtual ?? 0}/{p.peMax ?? 0}
+                              {peCardAtual}/{peCardMax}
                             </strong>
                           </div>
                           <div className="rounded-lg bg-zinc-950 p-2">
                             <span className="block text-[10px] text-sky-400">SAN</span>
                             <strong>
-                              {p.sanAtual ?? 0}/{p.sanMax ?? 0}
+                              {dadosCard.sanAtual}/{dadosCard.sanMax}
                             </strong>
                           </div>
                         </div>
@@ -1505,11 +1500,12 @@ export function App() {
       {/* MODAL DE INSPEÇÃO COMPLETA DA FICHA PELO MESTRE */}
       {fichaInspecionada &&
         (() => {
-          const dados = extrairDadosFicha(
-            fichaInspecionada as PersonagemDTO & Record<string, unknown>
-          );
-          const entradasAtributos = Object.entries(dados.atributosObj);
-          const entradasPericias = Object.entries(dados.periciasObj);
+          const pRaw = fichaInspecionada as PersonagemDTO & Record<string, unknown>;
+          const dados = extrairDadosFicha(pRaw);
+          const peInspAtual = Number(pRaw.recursoAtual ?? fichaInspecionada.peAtual ?? 0);
+          const peInspMax = Number(pRaw.recursoMax ?? fichaInspecionada.peMax ?? 0);
+          const entradasAtributos = Object.entries(dados.atributos);
+          const entradasPericias = Object.entries(dados.pericias);
 
           return (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
@@ -1521,10 +1517,8 @@ export function App() {
                     </span>
                     <h2 className="text-xl font-black text-white">{fichaInspecionada.nome}</h2>
                     <p className="text-xs text-zinc-400">
-                      Jogador: <strong className="text-zinc-200">{dados.jogador}</strong>
-                      {fichaInspecionada.classeOuArquetipo
-                        ? ` • ${fichaInspecionada.classeOuArquetipo}`
-                        : ''}
+                      Jogador: <strong className="text-zinc-200">{dados.jogadorNome}</strong>
+                      {dados.classeOuArquetipo ? ` • ${dados.classeOuArquetipo}` : ''}
                     </p>
                   </div>
                   <button
@@ -1546,31 +1540,27 @@ export function App() {
                     <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
                       <span className="text-xs font-bold text-amber-400">PE</span>
                       <p className="text-lg font-black">
-                        {fichaInspecionada.peAtual ?? 0} / {fichaInspecionada.peMax ?? 0}
+                        {peInspAtual} / {peInspMax}
                       </p>
                     </div>
                     <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
                       <span className="text-xs font-bold text-sky-400">SAN</span>
                       <p className="text-lg font-black">
-                        {fichaInspecionada.sanAtual ?? 0} / {fichaInspecionada.sanMax ?? 0}
+                        {dados.sanAtual} / {dados.sanMax}
                       </p>
                     </div>
                   </div>
 
                   <div>
                     <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">Atributos</h4>
-                    {entradasAtributos.length === 0 ? (
-                      <p className="text-xs text-zinc-500">Nenhum atributo preenchido ainda.</p>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
-                        {entradasAtributos.map(([k, v]) => (
-                          <div key={k} className="rounded-xl border border-zinc-800 bg-zinc-900 p-2">
-                            <span className="block text-[10px] uppercase text-zinc-400">{k}</span>
-                            <span className="text-base font-black text-white">{String(v)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
+                      {entradasAtributos.map(([k, v]) => (
+                        <div key={k} className="rounded-xl border border-zinc-800 bg-zinc-900 p-2">
+                          <span className="block text-[10px] uppercase text-zinc-400">{k}</span>
+                          <span className="text-base font-black text-white">{String(v)}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
 
                   <div>
@@ -1598,11 +1588,11 @@ export function App() {
                     <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">
                       Equipamentos e Itens em Uso
                     </h4>
-                    {dados.itensArr.length === 0 ? (
+                    {dados.equipamentos.length === 0 ? (
                       <p className="text-xs text-zinc-500">Nenhum item equipado.</p>
                     ) : (
                       <div className="space-y-1.5">
-                        {dados.itensArr.map((item, i) => (
+                        {dados.equipamentos.map((item, i) => (
                           <div
                             key={i}
                             className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs"
@@ -1617,13 +1607,13 @@ export function App() {
                     )}
                   </div>
 
-                  {dados.notas && (
+                  {dados.anotacoes && (
                     <div>
                       <h4 className="mb-1 text-xs font-bold uppercase text-zinc-400">
                         Habilidades e Notas
                       </h4>
                       <p className="whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">
-                        {dados.notas}
+                        {dados.anotacoes}
                       </p>
                     </div>
                   )}
