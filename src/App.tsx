@@ -22,6 +22,12 @@ interface ItemEquipamento {
   detalhes: string;
 }
 
+interface ItemMural {
+  id: number;
+  titulo: string;
+  descricao: string;
+}
+
 export function App() {
   // Autenticação e Perfil
   const [usuario, setUsuario] = useState<UsuarioDTO | null>(() => {
@@ -33,9 +39,18 @@ export function App() {
   const [loginAuth, setLoginAuth] = useState('');
   const [senhaAuth, setSenhaAuth] = useState('');
   const [papelAuth, setPapelAuth] = useState<'JOGADOR' | 'MESTRE'>('JOGADOR');
+  const [perguntaSecreta, setPerguntaSecreta] = useState('Qual o nome do seu primeiro personagem?');
+  const [respostaSecreta, setRespostaSecreta] = useState('');
   const [erroAuth, setErroAuth] = useState('');
+  const [sucessoAuth, setSucessoAuth] = useState('');
   const [carregandoAuth, setCarregandoAuth] = useState(false);
   const [abertoPerfil, setAbertoPerfil] = useState(false);
+
+  // Recuperação de Senha ("Esqueci minha senha")
+  const [modoRecuperar, setModoRecuperar] = useState(false);
+  const [perguntaEncontrada, setPerguntaEncontrada] = useState('');
+  const [novaSenhaRecuperada, setNovaSenhaRecuperada] = useState('');
+  const [buscandoPergunta, setBuscandoPergunta] = useState(false);
 
   // Campanha
   const [campanha, setCampanha] = useState<CampanhaDTO | null>(null);
@@ -46,14 +61,14 @@ export function App() {
 
   // Estado sincronizado da Mesa
   const [personagens, setPersonagens] = useState<PersonagemDTO[]>([]);
-  const [pistas, setPistas] = useState<any[]>([]);
-  const [compendio, setCompendio] = useState<any[]>([]);
+  const [pistas, setPistas] = useState<ItemMural[]>([]);
+  const [compendio, setCompendio] = useState<ItemMural[]>([]);
   const [rolagens, setRolagens] = useState<RolagemDTO[]>([]);
 
   // Navegação de Abas da Mesa
   const [abaAtiva, setAbaAtiva] = useState<'FICHA' | 'JOGADORES' | 'PISTAS' | 'COMPENDIO'>('FICHA');
 
-  // Ficha Editável do Jogador (sempre lida diretamente na hora de rolar!)
+  // Ficha Editável do Jogador (sempre lida diretamente na hora de rolar)
   const [fichaId, setFichaId] = useState<number | undefined>(undefined);
   const [nomePersonagem, setNomePersonagem] = useState('');
   const [classePersonagem, setClassePersonagem] = useState('');
@@ -131,7 +146,8 @@ export function App() {
         // Dispara banner de destaque no topo se houver nova rolagem
         if (listaRolagens.length > 0) {
           const maisRecente = listaRolagens[listaRolagens.length - 1];
-          const chave = maisRecente.id ?? `${maisRecente.autor}-${maisRecente.resultado}-${listaRolagens.length}`;
+          const chave =
+            maisRecente.id ?? `${maisRecente.autor}-${maisRecente.resultado}-${listaRolagens.length}`;
           if (ultimaRolagemIdRef.current !== null && ultimaRolagemIdRef.current !== chave) {
             setAlertaRolagem(maisRecente);
           }
@@ -176,7 +192,9 @@ export function App() {
           if (minha.atributosJson) setAtributos(JSON.parse(minha.atributosJson));
           if (minha.periciasJson) setPericias(JSON.parse(minha.periciasJson));
           if (minha.inventarioJson) setEquipamentos(JSON.parse(minha.inventarioJson));
-        } catch {}
+        } catch {
+          // Ignora JSON inválido antigo
+        }
       }
     });
   }, [campanha, usuario]);
@@ -185,6 +203,7 @@ export function App() {
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErroAuth('');
+    setSucessoAuth('');
     setCarregandoAuth(true);
     try {
       const user =
@@ -194,6 +213,8 @@ export function App() {
               login: loginAuth,
               senha: senhaAuth,
               papel: papelAuth,
+              perguntaSecreta,
+              respostaSecreta,
             })
           : await authApi.login({
               login: loginAuth,
@@ -203,8 +224,51 @@ export function App() {
       localStorage.setItem('grimorio_usuario', JSON.stringify(user));
       setUsuario(user);
       if (user.papel === 'MESTRE') setAbaAtiva('JOGADORES');
-    } catch (err: any) {
-      setErroAuth(err.message || 'Falha na autenticação');
+    } catch (err: unknown) {
+      setErroAuth(err instanceof Error ? err.message : 'Falha na autenticação');
+    } finally {
+      setCarregandoAuth(false);
+    }
+  };
+
+  const handleBuscarPerguntaSecreta = async () => {
+    if (!loginAuth.trim()) {
+      setErroAuth('Digite seu login primeiro.');
+      return;
+    }
+    setErroAuth('');
+    setSucessoAuth('');
+    setBuscandoPergunta(true);
+    try {
+      const res = await authApi.buscarPergunta(loginAuth);
+      setPerguntaEncontrada(res.perguntaSecreta);
+    } catch (err: unknown) {
+      setPerguntaEncontrada('');
+      setErroAuth(err instanceof Error ? err.message : 'Não foi possível localizar a conta.');
+    } finally {
+      setBuscandoPergunta(false);
+    }
+  };
+
+  const handleConfirmarNovaSenha = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErroAuth('');
+    setSucessoAuth('');
+    setCarregandoAuth(true);
+    try {
+      const res = await authApi.redefinirSenha({
+        login: loginAuth,
+        respostaSecreta,
+        novaSenha: novaSenhaRecuperada,
+      });
+      setSucessoAuth(res.mensagem);
+      setModoRecuperar(false);
+      setPerguntaEncontrada('');
+      setRespostaSecreta('');
+      setNovaSenhaRecuperada('');
+      setSenhaAuth('');
+    } catch (err: unknown) {
+      setErroAuth(err instanceof Error ? err.message : 'Erro ao redefinir senha.');
     } finally {
       setCarregandoAuth(false);
     }
@@ -229,8 +293,8 @@ export function App() {
       });
       setCampanha(nova);
       setAbaAtiva('JOGADORES');
-    } catch (err: any) {
-      setErroCampanha(err.message);
+    } catch (err: unknown) {
+      setErroCampanha(err instanceof Error ? err.message : 'Erro ao criar campanha');
     }
   };
 
@@ -242,8 +306,8 @@ export function App() {
       const encontrada = await mesaApi.entrarPorCodigo(codigoEntrada);
       setCampanha(encontrada);
       setAbaAtiva(usuario?.papel === 'MESTRE' ? 'JOGADORES' : 'FICHA');
-    } catch (err: any) {
-      setErroCampanha(err.message);
+    } catch (err: unknown) {
+      setErroCampanha(err instanceof Error ? err.message : 'Campanha não encontrada');
     }
   };
 
@@ -275,7 +339,7 @@ export function App() {
     }
   };
 
-  // CORREÇÃO DO BUG: Rola sempre usando o valor ATUAL dos estados (atributos/pericias), nunca do histórico antigo
+  // Rola sempre usando o valor ATUAL dos estados (atributos/pericias), nunca do histórico antigo
   const rolarTeste = async (rotulo: string, bonusAtual: number, qtdDados = 1) => {
     if (!campanha || !usuario) return;
     const bonusNumerico = Number(bonusAtual) || 0;
@@ -312,7 +376,7 @@ export function App() {
     }
   };
 
-  // ==================== TELA 1: LOGIN / CADASTRO ====================
+  // ==================== TELA 1: LOGIN / CADASTRO / ESQUECI SENHA ====================
   if (!usuario) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-zinc-950 p-4 text-zinc-100">
@@ -325,117 +389,280 @@ export function App() {
               WHITE <span className="text-red-600">DARK PLACE</span>
             </h1>
             <p className="mt-1 text-xs text-zinc-400">
-              {modoAuth === 'CADASTRAR'
+              {modoRecuperar
+                ? 'Responda sua pergunta secreta para cadastrar uma nova senha'
+                : modoAuth === 'CADASTRAR'
                 ? 'Crie sua conta para salvar fichas e campanhas'
                 : 'Entre com seu login e senha para acessar a mesa'}
             </p>
           </div>
 
-          <div className="mb-5 grid grid-cols-2 rounded-xl bg-zinc-950 p-1">
-            <button
-              type="button"
-              onClick={() => setModoAuth('LOGIN')}
-              className={`rounded-lg py-2 text-xs font-bold transition ${
-                modoAuth === 'LOGIN' ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Entrar
-            </button>
-            <button
-              type="button"
-              onClick={() => setModoAuth('CADASTRAR')}
-              className={`rounded-lg py-2 text-xs font-bold transition ${
-                modoAuth === 'CADASTRAR' ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Cadastrar
-            </button>
-          </div>
-
-          <form onSubmit={handleAuthSubmit} className="space-y-4">
-            {modoAuth === 'CADASTRAR' && (
+          {modoRecuperar ? (
+            <form onSubmit={handleConfirmarNovaSenha} className="space-y-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">
-                  Nome / Apelido na Mesa
+                  Seu Login
                 </label>
-                <input
-                  type="text"
-                  value={nomeAuth}
-                  onChange={(e) => setNomeAuth(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
-                  required
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={loginAuth}
+                    onChange={(e) => setLoginAuth(e.target.value)}
+                    placeholder="Digite seu login"
+                    className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={handleBuscarPerguntaSecreta}
+                    disabled={buscandoPergunta}
+                    className="rounded-xl bg-zinc-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-zinc-700"
+                  >
+                    {buscandoPergunta ? '...' : 'Buscar'}
+                  </button>
+                </div>
               </div>
-            )}
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">Login</label>
-              <input
-                type="text"
-                value={loginAuth}
-                onChange={(e) => setLoginAuth(e.target.value)}
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
-                required
-              />
-            </div>
+              {perguntaEncontrada && (
+                <>
+                  <div className="rounded-xl border border-amber-800/50 bg-amber-950/20 p-3">
+                    <span className="block text-[10px] font-bold uppercase text-amber-400">
+                      Pergunta Secreta Cadastrada:
+                    </span>
+                    <p className="mt-1 text-sm font-semibold text-white">{perguntaEncontrada}</p>
+                  </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">Senha</label>
-              <input
-                type="password"
-                value={senhaAuth}
-                onChange={(e) => setSenhaAuth(e.target.value)}
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
-                required
-              />
-            </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">
+                      Sua Resposta Secreta
+                    </label>
+                    <input
+                      type="text"
+                      value={respostaSecreta}
+                      onChange={(e) => setRespostaSecreta(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                      required
+                    />
+                  </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">Entrar como:</label>
-              <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">
+                      Nova Senha
+                    </label>
+                    <input
+                      type="password"
+                      value={novaSenhaRecuperada}
+                      onChange={(e) => setNovaSenhaRecuperada(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                      required
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={carregandoAuth}
+                    className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold uppercase tracking-wider text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {carregandoAuth ? 'Salvando...' : 'Redefinir Senha'}
+                  </button>
+                </>
+              )}
+
+              {erroAuth && (
+                <p className="rounded-lg border border-red-900/50 bg-red-950/40 p-2.5 text-xs text-red-400">
+                  {erroAuth}
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setModoRecuperar(false);
+                  setErroAuth('');
+                }}
+                className="block w-full text-center text-xs text-zinc-400 underline hover:text-white"
+              >
+                Voltar para o Login
+              </button>
+            </form>
+          ) : (
+            <>
+              <div className="mb-5 grid grid-cols-2 rounded-xl bg-zinc-950 p-1">
                 <button
                   type="button"
-                  onClick={() => setPapelAuth('JOGADOR')}
-                  className={`rounded-xl border py-2.5 text-xs font-bold transition ${
-                    papelAuth === 'JOGADOR'
-                      ? 'border-red-600 bg-red-950/30 text-white'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-400'
+                  onClick={() => {
+                    setModoAuth('LOGIN');
+                    setErroAuth('');
+                    setSucessoAuth('');
+                  }}
+                  className={`rounded-lg py-2 text-xs font-bold transition ${
+                    modoAuth === 'LOGIN' ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  Jogador
+                  Entrar
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPapelAuth('MESTRE')}
-                  className={`rounded-xl border py-2.5 text-xs font-bold transition ${
-                    papelAuth === 'MESTRE'
-                      ? 'border-red-600 bg-red-950/30 text-white'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-400'
+                  onClick={() => {
+                    setModoAuth('CADASTRAR');
+                    setErroAuth('');
+                    setSucessoAuth('');
+                  }}
+                  className={`rounded-lg py-2 text-xs font-bold transition ${
+                    modoAuth === 'CADASTRAR'
+                      ? 'bg-red-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  Mestre
+                  Cadastrar
                 </button>
               </div>
-            </div>
 
-            {erroAuth && (
-              <p className="rounded-lg border border-red-900/50 bg-red-950/40 p-2.5 text-xs text-red-400">
-                {erroAuth}
-              </p>
-            )}
+              <form onSubmit={handleAuthSubmit} className="space-y-4">
+                {modoAuth === 'CADASTRAR' && (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">
+                      Nome / Apelido na Mesa
+                    </label>
+                    <input
+                      type="text"
+                      value={nomeAuth}
+                      onChange={(e) => setNomeAuth(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                      required
+                    />
+                  </div>
+                )}
 
-            <button
-              type="submit"
-              disabled={carregandoAuth}
-              className="w-full rounded-xl bg-red-600 py-3 text-sm font-bold uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
-            >
-              {carregandoAuth
-                ? 'Conectando...'
-                : modoAuth === 'CADASTRAR'
-                ? 'Criar Conta e Entrar'
-                : 'Entrar no White Dark Place'}
-            </button>
-          </form>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">
+                    Login
+                  </label>
+                  <input
+                    type="text"
+                    value={loginAuth}
+                    onChange={(e) => setLoginAuth(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">
+                    Senha
+                  </label>
+                  <input
+                    type="password"
+                    value={senhaAuth}
+                    onChange={(e) => setSenhaAuth(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                    required
+                  />
+                </div>
+
+                {modoAuth === 'CADASTRAR' && (
+                  <>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">
+                        Pergunta Secreta (para recuperar senha)
+                      </label>
+                      <input
+                        type="text"
+                        value={perguntaSecreta}
+                        onChange={(e) => setPerguntaSecreta(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">
+                        Resposta Secreta
+                      </label>
+                      <input
+                        type="text"
+                        value={respostaSecreta}
+                        onChange={(e) => setRespostaSecreta(e.target.value)}
+                        placeholder="Ex: Kael"
+                        className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                        required
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-zinc-400">
+                    Entrar como:
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPapelAuth('JOGADOR')}
+                      className={`rounded-xl border py-2.5 text-xs font-bold transition ${
+                        papelAuth === 'JOGADOR'
+                          ? 'border-red-600 bg-red-950/30 text-white'
+                          : 'border-zinc-800 bg-zinc-950 text-zinc-400'
+                      }`}
+                    >
+                      Jogador
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPapelAuth('MESTRE')}
+                      className={`rounded-xl border py-2.5 text-xs font-bold transition ${
+                        papelAuth === 'MESTRE'
+                          ? 'border-red-600 bg-red-950/30 text-white'
+                          : 'border-zinc-800 bg-zinc-950 text-zinc-400'
+                      }`}
+                    >
+                      Mestre
+                    </button>
+                  </div>
+                </div>
+
+                {erroAuth && (
+                  <p className="rounded-lg border border-red-900/50 bg-red-950/40 p-2.5 text-xs text-red-400">
+                    {erroAuth}
+                  </p>
+                )}
+
+                {sucessoAuth && (
+                  <p className="rounded-lg border border-emerald-900/50 bg-emerald-950/40 p-2.5 text-xs text-emerald-400">
+                    {sucessoAuth}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={carregandoAuth}
+                  className="w-full rounded-xl bg-red-600 py-3 text-sm font-bold uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {carregandoAuth
+                    ? 'Conectando...'
+                    : modoAuth === 'CADASTRAR'
+                    ? 'Criar Conta e Entrar'
+                    : 'Entrar no White Dark Place'}
+                </button>
+
+                {modoAuth === 'LOGIN' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModoRecuperar(true);
+                      setPerguntaEncontrada('');
+                      setRespostaSecreta('');
+                      setNovaSenhaRecuperada('');
+                      setErroAuth('');
+                      setSucessoAuth('');
+                    }}
+                    className="block w-full pt-1 text-center text-xs text-zinc-400 underline hover:text-red-400"
+                  >
+                    Esqueci minha senha
+                  </button>
+                )}
+              </form>
+            </>
+          )}
         </div>
       </div>
     );
@@ -516,7 +743,9 @@ export function App() {
               />
               <select
                 value={sistemaNovaCampanha}
-                onChange={(e) => setSistemaNovaCampanha(e.target.value as any)}
+                onChange={(e) =>
+                  setSistemaNovaCampanha(e.target.value as 'SOMA_2D6' | 'MAIOR_D20')
+                }
                 className="mb-4 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
               >
                 <option value="MAIOR_D20">Sistema D20 (Maior dado + Bônus)</option>
@@ -550,7 +779,7 @@ export function App() {
   // ==================== TELA 3: MESA ATIVA (WHITE DARK PLACE) ====================
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      {/* BANNER FLUTUANTE DE ROLAGEM NO TOPO (ALTA VISIBILIDADE PARA O MESTRE E JOGADORES) */}
+      {/* BANNER FLUTUANTE DE ROLAGEM NO TOPO */}
       {alertaRolagem && (
         <div className="fixed top-4 right-4 left-4 z-50 mx-auto max-w-lg animate-bounce rounded-2xl border-2 border-red-500 bg-zinc-900/95 p-4 shadow-[0_0_30px_rgba(239,68,68,0.45)] backdrop-blur">
           <div className="flex items-center justify-between">
@@ -612,11 +841,9 @@ export function App() {
         </div>
       </header>
 
-      {/* LAYOUT PRINCIPAL: CONTEÚDO À ESQUERDA + FEED DE DADOS NO TOPO DIREITO */}
+      {/* LAYOUT PRINCIPAL */}
       <div className="mx-auto grid max-w-7xl gap-6 p-4 lg:grid-cols-12">
-        {/* COLUNA PRINCIPAL (8 COLUNAS) */}
         <main className="space-y-4 lg:col-span-8">
-          {/* ABAS DE NAVEGAÇÃO */}
           <div className="flex flex-wrap gap-2 border-b border-zinc-800 pb-3">
             {usuario.papel === 'JOGADOR' && (
               <button
@@ -685,7 +912,6 @@ export function App() {
                 />
               </div>
 
-              {/* BARRAS DE STATUS (PV / PE / SAN) */}
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
                   <span className="text-xs font-bold text-red-400">VIDA (PV)</span>
@@ -743,7 +969,6 @@ export function App() {
                 </div>
               </div>
 
-              {/* ATRIBUTOS */}
               <div>
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
                   Atributos (clique para rolar com o valor atual)
@@ -777,7 +1002,6 @@ export function App() {
                 </div>
               </div>
 
-              {/* PERÍCIAS */}
               <div>
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
                   Perícias (Bônus atualizado em tempo real)
@@ -814,7 +1038,6 @@ export function App() {
                 </div>
               </div>
 
-              {/* INVENTÁRIO / EQUIPAMENTOS */}
               <div>
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
                   Equipamentos & Itens em Uso
@@ -858,7 +1081,9 @@ export function App() {
                     >
                       <div>
                         <span className="font-bold text-white">{item.nome}</span>
-                        {item.detalhes && <span className="ml-2 text-zinc-400">({item.detalhes})</span>}
+                        {item.detalhes && (
+                          <span className="ml-2 text-zinc-400">({item.detalhes})</span>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -874,7 +1099,6 @@ export function App() {
                 </div>
               </div>
 
-              {/* ANOTAÇÕES */}
               <div>
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
                   Habilidades, Poderes e Anotações
@@ -998,7 +1222,7 @@ export function App() {
                 </div>
               )}
               <div className="space-y-2">
-                {pistas.map((pista: any) => (
+                {pistas.map((pista) => (
                   <div key={pista.id} className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
                     <h4 className="text-sm font-bold">{pista.titulo}</h4>
                     <p className="text-xs text-zinc-400">{pista.descricao}</p>
@@ -1045,7 +1269,7 @@ export function App() {
                 </div>
               )}
               <div className="space-y-2">
-                {compendio.map((item: any) => (
+                {compendio.map((item) => (
                   <div key={item.id} className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
                     <h4 className="text-sm font-bold">{item.titulo}</h4>
                     <p className="text-xs text-zinc-400">{item.descricao}</p>
@@ -1056,7 +1280,7 @@ export function App() {
           )}
         </main>
 
-        {/* COLUNA LATERAL DIREITA FIXA NO TOPO: ROLAGENS EM TEMPO REAL (4 COLUNAS) */}
+        {/* COLUNA LATERAL DIREITA FIXA NO TOPO: ROLAGENS AO VIVO */}
         <aside className="lg:col-span-4">
           <div className="sticky top-20 rounded-2xl border border-red-900/40 bg-zinc-900/60 p-4 shadow-xl">
             <div className="mb-3 flex items-center justify-between border-b border-zinc-800 pb-2">
@@ -1134,7 +1358,6 @@ export function App() {
             </div>
 
             <div className="space-y-4">
-              {/* STATUS */}
               <div className="grid grid-cols-3 gap-3 text-center">
                 <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
                   <span className="text-xs font-bold text-red-400">PV</span>
@@ -1156,7 +1379,6 @@ export function App() {
                 </div>
               </div>
 
-              {/* ATRIBUTOS */}
               {fichaInspecionada.atributosJson && (
                 <div>
                   <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">Atributos</h4>
@@ -1171,7 +1393,6 @@ export function App() {
                 </div>
               )}
 
-              {/* PERÍCIAS */}
               {fichaInspecionada.periciasJson && (
                 <div>
                   <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">Perícias</h4>
@@ -1191,7 +1412,6 @@ export function App() {
                 </div>
               )}
 
-              {/* EQUIPAMENTOS */}
               {fichaInspecionada.inventarioJson && (
                 <div>
                   <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">
@@ -1220,7 +1440,6 @@ export function App() {
                 </div>
               )}
 
-              {/* ANOTAÇÕES */}
               {fichaInspecionada.anotacoes && (
                 <div>
                   <h4 className="mb-1 text-xs font-bold uppercase text-zinc-400">

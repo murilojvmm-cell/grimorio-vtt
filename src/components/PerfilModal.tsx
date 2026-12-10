@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { authApi, type UsuarioDTO } from '../service/api';
+
 interface PerfilModalProps {
   usuario: UsuarioDTO;
   onAtualizar: (novoUsuario: UsuarioDTO) => void;
@@ -10,6 +11,10 @@ export function PerfilModal({ usuario, onAtualizar, onFechar }: PerfilModalProps
   const [nome, setNome] = useState(usuario.nome);
   const [senha, setSenha] = useState('');
   const [avatarUrl, setAvatarUrl] = useState(usuario.avatarUrl || '');
+  const [perguntaSecreta, setPerguntaSecreta] = useState(
+    usuario.perguntaSecreta || 'Qual o nome do seu primeiro personagem?'
+  );
+  const [respostaSecreta, setRespostaSecreta] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [mensagem, setMensagem] = useState('');
   const [erro, setErro] = useState('');
@@ -37,13 +42,16 @@ export function PerfilModal({ usuario, onAtualizar, onFechar }: PerfilModalProps
         nome,
         senha: senha.trim() ? senha : undefined,
         avatarUrl,
+        perguntaSecreta: perguntaSecreta.trim() ? perguntaSecreta : undefined,
+        respostaSecreta: respostaSecreta.trim() ? respostaSecreta : undefined,
       });
       localStorage.setItem('grimorio_usuario', JSON.stringify(atualizado));
       onAtualizar(atualizado);
       setSenha('');
+      setRespostaSecreta('');
       setMensagem('Perfil atualizado com sucesso!');
-    } catch (err: any) {
-      setErro(err.message || 'Erro ao salvar perfil.');
+    } catch (err: unknown) {
+      setErro(err instanceof Error ? err.message : 'Erro ao salvar perfil.');
     } finally {
       setSalvando(false);
     }
@@ -51,7 +59,7 @@ export function PerfilModal({ usuario, onAtualizar, onFechar }: PerfilModalProps
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 text-zinc-100 shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-6 text-zinc-100 shadow-2xl">
         <div className="mb-5 flex items-center justify-between border-b border-zinc-800 pb-3">
           <div>
             <h2 className="text-lg font-bold text-white">Perfil de Usuário</h2>
@@ -121,6 +129,33 @@ export function PerfilModal({ usuario, onAtualizar, onFechar }: PerfilModalProps
               placeholder="Deixe vazio para manter a atual"
               className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-sm text-white focus:border-red-600 focus:outline-none"
             />
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-3">
+            <span className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Recuperação de Senha (Pergunta Secreta)
+            </span>
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">Pergunta Secreta</label>
+              <input
+                type="text"
+                value={perguntaSecreta}
+                onChange={(e) => setPerguntaSecreta(e.target.value)}
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-red-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">
+                Nova Resposta Secreta (deixe vazio para manter)
+              </label>
+              <input
+                type="text"
+                value={respostaSecreta}
+                onChange={(e) => setRespostaSecreta(e.target.value)}
+                placeholder="Digite para definir ou alterar"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-red-600 focus:outline-none"
+              />
+            </div>
           </div>
 
           {erro && (

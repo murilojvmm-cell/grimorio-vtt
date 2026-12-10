@@ -8,6 +8,7 @@ export interface UsuarioDTO {
   login: string;
   papel: 'JOGADOR' | 'MESTRE';
   avatarUrl?: string;
+  perguntaSecreta?: string;
 }
 
 export interface CampanhaDTO {
@@ -49,6 +50,8 @@ export const authApi = {
     login: string;
     senha: string;
     papel: 'JOGADOR' | 'MESTRE';
+    perguntaSecreta?: string;
+    respostaSecreta?: string;
   }): Promise<UsuarioDTO> {
     const res = await fetch(`${AUTH_URL}/cadastrar`, {
       method: 'POST',
@@ -77,7 +80,13 @@ export const authApi = {
 
   async atualizarPerfil(
     id: number,
-    dados: { nome?: string; senha?: string; avatarUrl?: string }
+    dados: {
+      nome?: string;
+      senha?: string;
+      avatarUrl?: string;
+      perguntaSecreta?: string;
+      respostaSecreta?: string;
+    }
   ): Promise<UsuarioDTO> {
     const res = await fetch(`${AUTH_URL}/perfil/${id}`, {
       method: 'PUT',
@@ -86,6 +95,28 @@ export const authApi = {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.erro || 'Erro ao atualizar perfil');
+    return data;
+  },
+
+  async buscarPergunta(login: string): Promise<{ perguntaSecreta: string }> {
+    const res = await fetch(`${AUTH_URL}/pergunta/${encodeURIComponent(login.trim().toLowerCase())}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.erro || 'Login não encontrado');
+    return data;
+  },
+
+  async redefinirSenha(dados: {
+    login: string;
+    respostaSecreta: string;
+    novaSenha: string;
+  }): Promise<{ mensagem: string }> {
+    const res = await fetch(`${AUTH_URL}/redefinir-senha`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.erro || 'Erro ao redefinir senha');
     return data;
   }
 };
