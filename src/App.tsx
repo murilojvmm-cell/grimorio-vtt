@@ -52,8 +52,11 @@ export function App() {
   const [novaSenhaRecuperada, setNovaSenhaRecuperada] = useState('');
   const [buscandoPergunta, setBuscandoPergunta] = useState(false);
 
-  // Campanha
-  const [campanha, setCampanha] = useState<CampanhaDTO | null>(null);
+  // Campanha persistida no localStorage para não perder ao dar F5
+  const [campanha, setCampanha] = useState<CampanhaDTO | null>(() => {
+    const salva = localStorage.getItem('wdp_campanha');
+    return salva ? JSON.parse(salva) : null;
+  });
   const [tituloNovaCampanha, setTituloNovaCampanha] = useState('');
   const [sistemaNovaCampanha, setSistemaNovaCampanha] = useState<'SOMA_2D6' | 'MAIOR_D20'>('MAIOR_D20');
   const [codigoEntrada, setCodigoEntrada] = useState('');
@@ -66,9 +69,16 @@ export function App() {
   const [rolagens, setRolagens] = useState<RolagemDTO[]>([]);
 
   // Navegação de Abas da Mesa
-  const [abaAtiva, setAbaAtiva] = useState<'FICHA' | 'JOGADORES' | 'PISTAS' | 'COMPENDIO'>('FICHA');
+  const [abaAtiva, setAbaAtiva] = useState<'FICHA' | 'JOGADORES' | 'PISTAS' | 'COMPENDIO'>(() => {
+    const salvo = localStorage.getItem('grimorio_usuario');
+    if (salvo) {
+      const u = JSON.parse(salvo) as UsuarioDTO;
+      return u.papel === 'MESTRE' ? 'JOGADORES' : 'FICHA';
+    }
+    return 'FICHA';
+  });
 
-  // Ficha Editável do Jogador (sempre lida diretamente na hora de rolar)
+  // Ficha Editável do Jogador
   const [fichaId, setFichaId] = useState<number | undefined>(undefined);
   const [nomePersonagem, setNomePersonagem] = useState('');
   const [classePersonagem, setClassePersonagem] = useState('');
@@ -104,11 +114,13 @@ export function App() {
   const [novoItemDetalhes, setNovoItemDetalhes] = useState('');
   const [anotacoes, setAnotacoes] = useState('');
   const [salvandoFicha, setSalvandoFicha] = useState(false);
+  const [feedbackFicha, setFeedbackFicha] = useState('');
+  const fichaCarregadaRef = useRef(false);
 
   // Visão do Mestre: Jogador selecionado para inspecionar ficha completa
   const [fichaInspecionada, setFichaInspecionada] = useState<PersonagemDTO | null>(null);
 
-  // Alerta Flutuante de Rolagem em Tempo Real (Destaque no Topo)
+  // Alerta Flutuante de Rolagem em Tempo Real (estático, sem animação pulando)
   const [alertaRolagem, setAlertaRolagem] = useState<RolagemDTO | null>(null);
   const ultimaRolagemIdRef = useRef<number | string | null>(null);
 
@@ -117,6 +129,16 @@ export function App() {
   const [novaPistaDesc, setNovaPistaDesc] = useState('');
   const [novoCompTitulo, setNovoCompTitulo] = useState('');
   const [novoCompDesc, setNovoCompDesc] = useState('');
+
+  const selecionarCampanha = (novaCampanha: CampanhaDTO | null) => {
+    setCampanha(novaCampanha);
+    fichaCarregadaRef.current = false;
+    if (novaCampanha) {
+      localStorage.setItem('wdp_campanha', JSON.stringify(novaCampanha));
+    } else {
+      localStorage.removeItem('wdp_campanha');
+    }
+  };
 
   // Sincronização em tempo real a cada 3 segundos
   useEffect(() => {
@@ -138,7 +160,7 @@ export function App() {
           const atualizada = listaPersonagens.find(
             (p) =>
               (p.id && p.id === fichaInspecionada.id) ||
-              p.jogadorNome === fichaInspecionada.jogadorNome
+              p.jogadorNome.toLowerCase() === fichaInspecionada.jogadorNome.toLowerCase()
           );
           if (atualizada) setFichaInspecionada(atualizada);
         }
@@ -170,14 +192,18 @@ export function App() {
     return () => clearTimeout(t);
   }, [alertaRolagem]);
 
-  // Carrega a ficha do jogador logado ao entrar na campanha pela primeira vez
+  // Carrega a ficha do jogador logado ao entrar ou recarregar a página
   useEffect(() => {
-    if (!campanha || !usuario || usuario.papel !== 'JOGADOR') return;
+    if (!campanha || !usuario || usuario.papel !== 'JOGADOR' || fichaCarregadaRef.current) return;
     mesaApi.buscarEstado(campanha.id).then((estado) => {
-      const minha = (estado.personagens || []).find(
-        (p: PersonagemDTO) => p.jogadorNome.toLowerCase() === usuario.nome.toLowerCase()
+      const lista: PersonagemDTO[] = estado.personagens || [];
+      const minha = lista.find(
+        (p) =>
+          p.jogadorNome.trim().toLowerCase() === usuario.nome.trim().toLowerCase() ||
+          p.jogadorNome.trim().toLowerCase() === usuario.login.trim().toLowerCase()
       );
       if (minha) {
+        fichaCarregadaRef.current = true;
         setFichaId(minha.id);
         setNomePersonagem(minha.nome || '');
         setClassePersonagem(minha.classeOuArquetipo || '');
@@ -223,7 +249,7 @@ export function App() {
             });
       localStorage.setItem('grimorio_usuario', JSON.stringify(user));
       setUsuario(user);
-      if (user.papel === 'MESTRE') setAbaAtiva('JOGADORES');
+      setAbaAtiva(user.papel === 'MESTRE' ? 'JOGADORES' : 'FICHA');
     } catch (err: unknown) {
       setErroAuth(err instanceof Error ? err.message : 'Falha na autenticação');
     } finally {
@@ -276,8 +302,8 @@ export function App() {
 
   const handleSair = () => {
     localStorage.removeItem('grimorio_usuario');
+    selecionarCampanha(null);
     setUsuario(null);
-    setCampanha(null);
   };
 
   // Handlers de Campanha
@@ -291,7 +317,7 @@ export function App() {
         sistemaBase: sistemaNovaCampanha,
         mestreNome: usuario.nome,
       });
-      setCampanha(nova);
+      selecionarCampanha(nova);
       setAbaAtiva('JOGADORES');
     } catch (err: unknown) {
       setErroCampanha(err instanceof Error ? err.message : 'Erro ao criar campanha');
@@ -304,17 +330,18 @@ export function App() {
     setErroCampanha('');
     try {
       const encontrada = await mesaApi.entrarPorCodigo(codigoEntrada);
-      setCampanha(encontrada);
+      selecionarCampanha(encontrada);
       setAbaAtiva(usuario?.papel === 'MESTRE' ? 'JOGADORES' : 'FICHA');
     } catch (err: unknown) {
       setErroCampanha(err instanceof Error ? err.message : 'Campanha não encontrada');
     }
   };
 
-  // Salvar Ficha Atualizada
+  // Salvar Ficha Atualizada e recarregar lista imediatamente
   const handleSalvarFicha = async () => {
     if (!campanha || !usuario) return;
     setSalvandoFicha(true);
+    setFeedbackFicha('');
     try {
       const payload: PersonagemDTO = {
         id: fichaId,
@@ -334,12 +361,22 @@ export function App() {
       };
       const salva = await mesaApi.salvarPersonagem(campanha.id, payload);
       if (salva?.id) setFichaId(salva.id);
+      fichaCarregadaRef.current = true;
+
+      const estadoAtualizado = await mesaApi.buscarEstado(campanha.id);
+      setPersonagens(estadoAtualizado.personagens || []);
+      setFeedbackFicha('Ficha salva e sincronizada com o Mestre!');
+      setTimeout(() => setFeedbackFicha(''), 4000);
+    } catch (err: unknown) {
+      setFeedbackFicha(
+        err instanceof Error ? `Erro: ${err.message}` : 'Erro ao salvar ficha no servidor.'
+      );
     } finally {
       setSalvandoFicha(false);
     }
   };
 
-  // Rola sempre usando o valor ATUAL dos estados (atributos/pericias), nunca do histórico antigo
+  // Rola sempre usando o valor ATUAL dos estados (atributos/pericias)
   const rolarTeste = async (rotulo: string, bonusAtual: number, qtdDados = 1) => {
     if (!campanha || !usuario) return;
     const bonusNumerico = Number(bonusAtual) || 0;
@@ -779,9 +816,9 @@ export function App() {
   // ==================== TELA 3: MESA ATIVA (WHITE DARK PLACE) ====================
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      {/* BANNER FLUTUANTE DE ROLAGEM NO TOPO */}
+      {/* BANNER FLUTUANTE DE ROLAGEM NO TOPO (ESTÁTICO, SEM PULAR) */}
       {alertaRolagem && (
-        <div className="fixed top-4 right-4 left-4 z-50 mx-auto max-w-lg animate-bounce rounded-2xl border-2 border-red-500 bg-zinc-900/95 p-4 shadow-[0_0_30px_rgba(239,68,68,0.45)] backdrop-blur">
+        <div className="fixed top-4 right-4 left-4 z-50 mx-auto max-w-lg rounded-2xl border-2 border-red-500 bg-zinc-900/95 p-4 shadow-[0_0_25px_rgba(239,68,68,0.4)] backdrop-blur">
           <div className="flex items-center justify-between">
             <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
               Nova Rolagem de Dado
@@ -832,7 +869,7 @@ export function App() {
               <span className="text-red-400">• Perfil</span>
             </button>
             <button
-              onClick={() => setCampanha(null)}
+              onClick={() => selecionarCampanha(null)}
               className="rounded-xl border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:text-white"
             >
               Trocar Mesa
@@ -885,11 +922,22 @@ export function App() {
           {abaAtiva === 'FICHA' && usuario.papel === 'JOGADOR' && (
             <div className="space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-bold">Ficha de Personagem</h2>
+                <div>
+                  <h2 className="text-lg font-bold">Ficha de Personagem</h2>
+                  {feedbackFicha && (
+                    <p
+                      className={`mt-1 text-xs font-semibold ${
+                        feedbackFicha.startsWith('Erro') ? 'text-red-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {feedbackFicha}
+                    </p>
+                  )}
+                </div>
                 <button
                   onClick={handleSalvarFicha}
                   disabled={salvandoFicha}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold uppercase text-white hover:bg-emerald-700"
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold uppercase text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   {salvandoFicha ? 'Salvando...' : 'Salvar Ficha na Mesa'}
                 </button>
@@ -1285,7 +1333,7 @@ export function App() {
           <div className="sticky top-20 rounded-2xl border border-red-900/40 bg-zinc-900/60 p-4 shadow-xl">
             <div className="mb-3 flex items-center justify-between border-b border-zinc-800 pb-2">
               <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
+                <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
                 <h2 className="text-sm font-black uppercase tracking-wider text-white">
                   Rolagens Ao Vivo
                 </h2>
