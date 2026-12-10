@@ -28,6 +28,94 @@ interface ItemMural {
   descricao: string;
 }
 
+// Normaliza qualquer formato de rolagem vindo do backend Java
+function normalizarRolagem(raw: Record<string, unknown>): RolagemDTO {
+  const autor = String(
+    raw.autor ?? raw.personagemOuJogador ?? raw.jogador ?? raw.nomeJogador ?? 'Jogador'
+  );
+  const descricao = String(
+    raw.descricao ?? raw.teste ?? raw.pericia ?? raw.titulo ?? 'Rolagem de Dado'
+  );
+  const resultado = String(
+    raw.resultado ??
+      (raw.detalhe && raw.valorFinal !== undefined
+        ? `${raw.detalhe} = ${raw.valorFinal}`
+        : raw.detalhe ?? raw.valorFinal ?? '')
+  );
+  return {
+    id: typeof raw.id === 'number' ? raw.id : undefined,
+    autor,
+    descricao,
+    resultado,
+  };
+}
+
+// Extrai atributos, perícias e equipamentos mesmo se o backend usar nomes de campos antigos
+function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>) {
+  let dadosExtras: Record<string, unknown> = {};
+  const brutoFicha = p.fichaJson ?? p.dadosJson ?? p.conteudoJson;
+  if (typeof brutoFicha === 'string' && brutoFicha.trim().startsWith('{')) {
+    try {
+      dadosExtras = JSON.parse(brutoFicha);
+    } catch {
+      // ignora JSON inválido
+    }
+  }
+
+  const parseObj = (val: unknown): Record<string, number> => {
+    if (!val) return {};
+    if (typeof val === 'object' && !Array.isArray(val)) return val as Record<string, number>;
+    if (typeof val === 'string' && val.trim().startsWith('{')) {
+      try {
+        return JSON.parse(val);
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  };
+
+  const parseArr = (val: unknown): ItemEquipamento[] => {
+    if (!val) return [];
+    if (Array.isArray(val)) return val as ItemEquipamento[];
+    if (typeof val === 'string' && val.trim().startsWith('[')) {
+      try {
+        return JSON.parse(val);
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+
+  const jogador = String(
+    p.jogadorNome ?? p.jogador ?? p.dono ?? p.usuarioNome ?? dadosExtras.jogadorNome ?? 'Jogador'
+  );
+
+  const atributosObj = {
+    ...parseObj(dadosExtras.atributos),
+    ...parseObj(p.atributos),
+    ...parseObj(p.atributosJson),
+  };
+
+  const periciasObj = {
+    ...parseObj(dadosExtras.pericias),
+    ...parseObj(p.pericias),
+    ...parseObj(p.periciasJson),
+  };
+
+  const itensArr = [
+    ...parseArr(dadosExtras.equipamentos),
+    ...parseArr(dadosExtras.inventario),
+    ...parseArr(p.equipamentos),
+    ...parseArr(p.inventarioJson),
+  ];
+
+  const notas = String(p.anotacoes ?? p.notas ?? dadosExtras.anotacoes ?? '');
+
+  return { jogador, atributosObj, periciasObj, itensArr, notas };
+}
+
 export function App() {
   // Autenticação e Perfil
   const [usuario, setUsuario] = useState<UsuarioDTO | null>(() => {
@@ -148,7 +236,8 @@ export function App() {
       try {
         const estado = await mesaApi.buscarEstado(campanha.id);
         const listaPersonagens: PersonagemDTO[] = estado.personagens || [];
-        const listaRolagens: RolagemDTO[] = estado.rolagens || [];
+        const listaRolagensBruta: Record<string, unknown>[] = estado.rolagens || [];
+        const listaRolagens: RolagemDTO[] = listaRolagensBruta.map(normalizarRolagem);
 
         setPersonagens(listaPersonagens);
         setPistas(estado.pistas || []);
@@ -160,7 +249,7 @@ export function App() {
           const atualizada = listaPersonagens.find(
             (p) =>
               (p.id && p.id === fichaInspecionada.id) ||
-              p.jogadorNome.toLowerCase() === fichaInspecionada.jogadorNome.toLowerCase()
+              p.nome === fichaInspecionada.nome
           );
           if (atualizada) setFichaInspecionada(atualizada);
         }
@@ -196,14 +285,17 @@ export function App() {
   useEffect(() => {
     if (!campanha || !usuario || usuario.papel !== 'JOGADOR' || fichaCarregadaRef.current) return;
     mesaApi.buscarEstado(campanha.id).then((estado) => {
-      const lista: PersonagemDTO[] = estado.personagens || [];
-      const minha = lista.find(
-        (p) =>
-          p.jogadorNome.trim().toLowerCase() === usuario.nome.trim().toLowerCase() ||
-          p.jogadorNome.trim().toLowerCase() === usuario.login.trim().toLowerCase()
-      );
+      const lista: (PersonagemDTO & Record<string, unknown>)[] = estado.personagens || [];
+      const minha = lista.find((p) => {
+        const dados = extrairDadosFicha(p);
+        return (
+          dados.jogador.trim().toLowerCase() === usuario.nome.trim().toLowerCase() ||
+          dados.jogador.trim().toLowerCase() === usuario.login.trim().toLowerCase()
+        );
+      });
       if (minha) {
         fichaCarregadaRef.current = true;
+        const dados = extrairDadosFicha(minha);
         setFichaId(minha.id);
         setNomePersonagem(minha.nome || '');
         setClassePersonagem(minha.classeOuArquetipo || '');
@@ -213,13 +305,15 @@ export function App() {
         setPeMax(minha.peMax ?? 10);
         setSanAtual(minha.sanAtual ?? 20);
         setSanMax(minha.sanMax ?? 20);
-        setAnotacoes(minha.anotacoes || '');
-        try {
-          if (minha.atributosJson) setAtributos(JSON.parse(minha.atributosJson));
-          if (minha.periciasJson) setPericias(JSON.parse(minha.periciasJson));
-          if (minha.inventarioJson) setEquipamentos(JSON.parse(minha.inventarioJson));
-        } catch {
-          // Ignora JSON inválido antigo
+        setAnotacoes(dados.notas);
+        if (Object.keys(dados.atributosObj).length > 0) {
+          setAtributos((prev) => ({ ...prev, ...dados.atributosObj }));
+        }
+        if (Object.keys(dados.periciasObj).length > 0) {
+          setPericias((prev) => ({ ...prev, ...dados.periciasObj }));
+        }
+        if (dados.itensArr.length > 0) {
+          setEquipamentos(dados.itensArr);
         }
       }
     });
@@ -343,10 +437,11 @@ export function App() {
     setSalvandoFicha(true);
     setFeedbackFicha('');
     try {
-      const payload: PersonagemDTO = {
+      const payload = {
         id: fichaId,
         nome: nomePersonagem.trim() || usuario.nome,
         jogadorNome: usuario.nome,
+        jogador: usuario.nome,
         classeOuArquetipo: classePersonagem,
         pvAtual: Number(pvAtual),
         pvMax: Number(pvMax),
@@ -357,6 +452,13 @@ export function App() {
         atributosJson: JSON.stringify(atributos),
         periciasJson: JSON.stringify(pericias),
         inventarioJson: JSON.stringify(equipamentos),
+        fichaJson: JSON.stringify({
+          jogadorNome: usuario.nome,
+          atributos,
+          pericias,
+          equipamentos,
+          anotacoes,
+        }),
         anotacoes,
       };
       const salva = await mesaApi.salvarPersonagem(campanha.id, payload);
@@ -376,10 +478,13 @@ export function App() {
     }
   };
 
-  // Rola sempre usando o valor ATUAL dos estados (atributos/pericias)
+  // Rola sempre usando o valor ATUAL dos estados (atributos/pericias) e atualiza a lista na hora
   const rolarTeste = async (rotulo: string, bonusAtual: number, qtdDados = 1) => {
     if (!campanha || !usuario) return;
     const bonusNumerico = Number(bonusAtual) || 0;
+    const nomeAutor = nomePersonagem.trim()
+      ? `${nomePersonagem} (${usuario.nome})`
+      : usuario.nome;
 
     if (campanha.sistemaBase === 'SOMA_2D6') {
       const d1 = Math.floor(Math.random() * 6) + 1;
@@ -389,11 +494,17 @@ export function App() {
       const resultadoTexto = `2d6 (${d1}, ${d2}) ${sinal} = ${total}`;
 
       const payload = {
-        autor: nomePersonagem.trim() ? `${nomePersonagem} (${usuario.nome})` : usuario.nome,
+        autor: nomeAutor,
+        personagemOuJogador: nomeAutor,
         descricao: rotulo,
+        teste: rotulo,
         resultado: resultadoTexto,
+        detalhe: resultadoTexto,
+        valorFinal: total,
       };
-      setAlertaRolagem(payload);
+      const normalizada = normalizarRolagem(payload);
+      setAlertaRolagem(normalizada);
+      setRolagens((prev) => [...prev, normalizada]);
       await mesaApi.registrarRolagem(campanha.id, payload);
     } else {
       const dadosQtd = Math.max(1, Number(qtdDados) || 1);
@@ -404,11 +515,17 @@ export function App() {
       const resultadoTexto = `${dadosQtd}d20 [${rolagensD20.join(', ')}] ${sinal} = ${total}`;
 
       const payload = {
-        autor: nomePersonagem.trim() ? `${nomePersonagem} (${usuario.nome})` : usuario.nome,
+        autor: nomeAutor,
+        personagemOuJogador: nomeAutor,
         descricao: rotulo,
+        teste: rotulo,
         resultado: resultadoTexto,
+        detalhe: resultadoTexto,
+        valorFinal: total,
       };
-      setAlertaRolagem(payload);
+      const normalizada = normalizarRolagem(payload);
+      setAlertaRolagem(normalizada);
+      setRolagens((prev) => [...prev, normalizada]);
       await mesaApi.registrarRolagem(campanha.id, payload);
     }
   };
@@ -1180,53 +1297,58 @@ export function App() {
                 </div>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
-                  {personagens.map((p, index) => (
-                    <div
-                      key={p.id || index}
-                      onClick={() => usuario.papel === 'MESTRE' && setFichaInspecionada(p)}
-                      className={`rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 transition ${
-                        usuario.papel === 'MESTRE'
-                          ? 'cursor-pointer hover:border-red-600 hover:bg-zinc-900'
-                          : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h3 className="text-base font-bold text-white">{p.nome}</h3>
-                          <p className="text-xs text-zinc-400">
-                            Jogador: <strong className="text-zinc-200">{p.jogadorNome}</strong>
-                            {p.classeOuArquetipo ? ` • ${p.classeOuArquetipo}` : ''}
-                          </p>
+                  {personagens.map((p, index) => {
+                    const dadosCard = extrairDadosFicha(
+                      p as PersonagemDTO & Record<string, unknown>
+                    );
+                    return (
+                      <div
+                        key={p.id || index}
+                        onClick={() => usuario.papel === 'MESTRE' && setFichaInspecionada(p)}
+                        className={`rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 transition ${
+                          usuario.papel === 'MESTRE'
+                            ? 'cursor-pointer hover:border-red-600 hover:bg-zinc-900'
+                            : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <h3 className="text-base font-bold text-white">{p.nome}</h3>
+                            <p className="text-xs text-zinc-400">
+                              Jogador: <strong className="text-zinc-200">{dadosCard.jogador}</strong>
+                              {p.classeOuArquetipo ? ` • ${p.classeOuArquetipo}` : ''}
+                            </p>
+                          </div>
+                          {usuario.papel === 'MESTRE' && (
+                            <span className="rounded-lg bg-red-600/20 px-2.5 py-1 text-[11px] font-bold text-red-400">
+                              Abrir Ficha
+                            </span>
+                          )}
                         </div>
-                        {usuario.papel === 'MESTRE' && (
-                          <span className="rounded-lg bg-red-600/20 px-2.5 py-1 text-[11px] font-bold text-red-400">
-                            Abrir Ficha
-                          </span>
-                        )}
-                      </div>
 
-                      <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-                        <div className="rounded-lg bg-zinc-950 p-2">
-                          <span className="block text-[10px] text-red-400">PV</span>
-                          <strong>
-                            {p.pvAtual}/{p.pvMax}
-                          </strong>
-                        </div>
-                        <div className="rounded-lg bg-zinc-950 p-2">
-                          <span className="block text-[10px] text-amber-400">PE</span>
-                          <strong>
-                            {p.peAtual ?? 0}/{p.peMax ?? 0}
-                          </strong>
-                        </div>
-                        <div className="rounded-lg bg-zinc-950 p-2">
-                          <span className="block text-[10px] text-sky-400">SAN</span>
-                          <strong>
-                            {p.sanAtual ?? 0}/{p.sanMax ?? 0}
-                          </strong>
+                        <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+                          <div className="rounded-lg bg-zinc-950 p-2">
+                            <span className="block text-[10px] text-red-400">PV</span>
+                            <strong>
+                              {p.pvAtual}/{p.pvMax}
+                            </strong>
+                          </div>
+                          <div className="rounded-lg bg-zinc-950 p-2">
+                            <span className="block text-[10px] text-amber-400">PE</span>
+                            <strong>
+                              {p.peAtual ?? 0}/{p.peMax ?? 0}
+                            </strong>
+                          </div>
+                          <div className="rounded-lg bg-zinc-950 p-2">
+                            <span className="block text-[10px] text-sky-400">SAN</span>
+                            <strong>
+                              {p.sanAtual ?? 0}/{p.sanMax ?? 0}
+                            </strong>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1381,97 +1503,106 @@ export function App() {
       </div>
 
       {/* MODAL DE INSPEÇÃO COMPLETA DA FICHA PELO MESTRE */}
-      {fichaInspecionada && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-red-800/50 bg-zinc-950 p-6 text-zinc-100 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-red-500">
-                  Visão do Mestre
-                </span>
-                <h2 className="text-xl font-black text-white">{fichaInspecionada.nome}</h2>
-                <p className="text-xs text-zinc-400">
-                  Jogador: {fichaInspecionada.jogadorNome}
-                  {fichaInspecionada.classeOuArquetipo
-                    ? ` • ${fichaInspecionada.classeOuArquetipo}`
-                    : ''}
-                </p>
-              </div>
-              <button
-                onClick={() => setFichaInspecionada(null)}
-                className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-300 hover:text-white"
-              >
-                Fechar ✕
-              </button>
-            </div>
+      {fichaInspecionada &&
+        (() => {
+          const dados = extrairDadosFicha(
+            fichaInspecionada as PersonagemDTO & Record<string, unknown>
+          );
+          const entradasAtributos = Object.entries(dados.atributosObj);
+          const entradasPericias = Object.entries(dados.periciasObj);
 
-            <div className="space-y-4">
-              <div className="grid grid-cols-3 gap-3 text-center">
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                  <span className="text-xs font-bold text-red-400">PV</span>
-                  <p className="text-lg font-black">
-                    {fichaInspecionada.pvAtual} / {fichaInspecionada.pvMax}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                  <span className="text-xs font-bold text-amber-400">PE</span>
-                  <p className="text-lg font-black">
-                    {fichaInspecionada.peAtual ?? 0} / {fichaInspecionada.peMax ?? 0}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                  <span className="text-xs font-bold text-sky-400">SAN</span>
-                  <p className="text-lg font-black">
-                    {fichaInspecionada.sanAtual ?? 0} / {fichaInspecionada.sanMax ?? 0}
-                  </p>
-                </div>
-              </div>
-
-              {fichaInspecionada.atributosJson && (
-                <div>
-                  <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">Atributos</h4>
-                  <div className="grid grid-cols-5 gap-2 text-center">
-                    {Object.entries(JSON.parse(fichaInspecionada.atributosJson)).map(([k, v]) => (
-                      <div key={k} className="rounded-xl border border-zinc-800 bg-zinc-900 p-2">
-                        <span className="block text-[10px] uppercase text-zinc-400">{k}</span>
-                        <span className="text-base font-black text-white">{String(v)}</span>
-                      </div>
-                    ))}
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+              <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-red-800/50 bg-zinc-950 p-6 text-zinc-100 shadow-2xl">
+                <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-red-500">
+                      Visão do Mestre — Ficha Completa
+                    </span>
+                    <h2 className="text-xl font-black text-white">{fichaInspecionada.nome}</h2>
+                    <p className="text-xs text-zinc-400">
+                      Jogador: <strong className="text-zinc-200">{dados.jogador}</strong>
+                      {fichaInspecionada.classeOuArquetipo
+                        ? ` • ${fichaInspecionada.classeOuArquetipo}`
+                        : ''}
+                    </p>
                   </div>
+                  <button
+                    onClick={() => setFichaInspecionada(null)}
+                    className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-300 hover:text-white"
+                  >
+                    Fechar ✕
+                  </button>
                 </div>
-              )}
 
-              {fichaInspecionada.periciasJson && (
-                <div>
-                  <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">Perícias</h4>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {Object.entries(JSON.parse(fichaInspecionada.periciasJson)).map(([k, v]) => (
-                      <div
-                        key={k}
-                        className="flex justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs"
-                      >
-                        <span className="text-zinc-300">{k}</span>
-                        <strong className="text-red-400">
-                          {Number(v) >= 0 ? `+${v}` : String(v)}
-                        </strong>
-                      </div>
-                    ))}
+                <div className="space-y-4">
+                  <div className="grid grid-cols-3 gap-3 text-center">
+                    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                      <span className="text-xs font-bold text-red-400">PV</span>
+                      <p className="text-lg font-black">
+                        {fichaInspecionada.pvAtual} / {fichaInspecionada.pvMax}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                      <span className="text-xs font-bold text-amber-400">PE</span>
+                      <p className="text-lg font-black">
+                        {fichaInspecionada.peAtual ?? 0} / {fichaInspecionada.peMax ?? 0}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                      <span className="text-xs font-bold text-sky-400">SAN</span>
+                      <p className="text-lg font-black">
+                        {fichaInspecionada.sanAtual ?? 0} / {fichaInspecionada.sanMax ?? 0}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              )}
 
-              {fichaInspecionada.inventarioJson && (
-                <div>
-                  <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">
-                    Equipamentos e Itens em Uso
-                  </h4>
-                  <div className="space-y-1.5">
-                    {(JSON.parse(fichaInspecionada.inventarioJson) as ItemEquipamento[]).length ===
-                    0 ? (
+                  <div>
+                    <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">Atributos</h4>
+                    {entradasAtributos.length === 0 ? (
+                      <p className="text-xs text-zinc-500">Nenhum atributo preenchido ainda.</p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
+                        {entradasAtributos.map(([k, v]) => (
+                          <div key={k} className="rounded-xl border border-zinc-800 bg-zinc-900 p-2">
+                            <span className="block text-[10px] uppercase text-zinc-400">{k}</span>
+                            <span className="text-base font-black text-white">{String(v)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">Perícias</h4>
+                    {entradasPericias.length === 0 ? (
+                      <p className="text-xs text-zinc-500">Nenhuma perícia preenchida ainda.</p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        {entradasPericias.map(([k, v]) => (
+                          <div
+                            key={k}
+                            className="flex justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs"
+                          >
+                            <span className="text-zinc-300">{k}</span>
+                            <strong className="text-red-400">
+                              {Number(v) >= 0 ? `+${v}` : String(v)}
+                            </strong>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">
+                      Equipamentos e Itens em Uso
+                    </h4>
+                    {dados.itensArr.length === 0 ? (
                       <p className="text-xs text-zinc-500">Nenhum item equipado.</p>
                     ) : (
-                      (JSON.parse(fichaInspecionada.inventarioJson) as ItemEquipamento[]).map(
-                        (item, i) => (
+                      <div className="space-y-1.5">
+                        {dados.itensArr.map((item, i) => (
                           <div
                             key={i}
                             className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs"
@@ -1481,27 +1612,26 @@ export function App() {
                               <span className="ml-2 text-zinc-400">— {item.detalhes}</span>
                             )}
                           </div>
-                        )
-                      )
+                        ))}
+                      </div>
                     )}
                   </div>
-                </div>
-              )}
 
-              {fichaInspecionada.anotacoes && (
-                <div>
-                  <h4 className="mb-1 text-xs font-bold uppercase text-zinc-400">
-                    Habilidades e Notas
-                  </h4>
-                  <p className="whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">
-                    {fichaInspecionada.anotacoes}
-                  </p>
+                  {dados.notas && (
+                    <div>
+                      <h4 className="mb-1 text-xs font-bold uppercase text-zinc-400">
+                        Habilidades e Notas
+                      </h4>
+                      <p className="whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">
+                        {dados.notas}
+                      </p>
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          );
+        })()}
 
       {/* MODAL DE PERFIL */}
       {abertoPerfil && (
