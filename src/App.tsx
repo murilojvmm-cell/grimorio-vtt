@@ -13,12 +13,123 @@ const API_BASE_URL =
   (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL ||
   'https://grimorio-api-2.onrender.com/api';
 
+type ChaveAtributoD20 = 'FOR' | 'VIG' | 'AGI' | 'INT' | 'DOM';
+
 interface AtributosFicha {
-  forca: number;
-  agilidade: number;
-  intelecto: number;
-  vigor: number;
-  presenca: number;
+  FOR: number;
+  VIG: number;
+  AGI: number;
+  INT: number;
+  DOM: number;
+}
+
+interface GrupoPericiasD20 {
+  atributo: ChaveAtributoD20;
+  titulo: string;
+  cor: string;
+  itens: string[];
+}
+
+const GRUPOS_PERICIAS_D20: GrupoPericiasD20[] = [
+  {
+    atributo: 'DOM',
+    titulo: 'DOMÍNIO',
+    cor: 'text-purple-400',
+    itens: [
+      'Observar',
+      'Ouvir',
+      'Ocultismo',
+      'Intuição',
+      'Intimidação',
+      'Charme',
+      'Lábia',
+      'Enganação',
+      'Diplomacia',
+      'Vontade',
+      'Percepção',
+      'Religião',
+      'Acalmar',
+      'Disfarce',
+      'Adestramento',
+      'Detectar aura',
+      'Identificar criatura',
+      'Identificar magia',
+    ],
+  },
+  {
+    atributo: 'FOR',
+    titulo: 'FORÇA',
+    cor: 'text-red-400',
+    itens: ['Luta', 'Atletismo', 'Agarrar', 'Desarmar'],
+  },
+  {
+    atributo: 'VIG',
+    titulo: 'VIGOR',
+    cor: 'text-emerald-400',
+    itens: ['Fortitude', 'Sanidade'],
+  },
+  {
+    atributo: 'INT',
+    titulo: 'INTELECTO',
+    cor: 'text-sky-400',
+    itens: [
+      'Tática',
+      'Analisar terreno',
+      'Outra língua',
+      'Tecnologia',
+      'Hacker',
+      'Localizar',
+      'Atualidade (História)',
+      'Operar dispositivos (amaldiçoados)',
+      'Profissão',
+      'Orientar',
+      'Sobrevivência',
+      'Cozinhar',
+      'Acampar',
+      'Medicina',
+      'Primeiros socorros',
+      'Investigação',
+    ],
+  },
+  {
+    atributo: 'AGI',
+    titulo: 'AGILIDADE',
+    cor: 'text-amber-400',
+    itens: [
+      'Pilotagem',
+      'Pontaria',
+      'Arremessar',
+      'Reflexo',
+      'Esconder',
+      'Furtividade',
+      'Seguir',
+      'Iniciativa',
+      'Crime',
+      'Arrombar',
+      'Artes',
+      'Nadar',
+      'Cavalgar',
+    ],
+  },
+];
+
+function criarMapaPericiasPadraoD20(): Record<string, number> {
+  const mapa: Record<string, number> = {};
+  for (const grupo of GRUPOS_PERICIAS_D20) {
+    for (const nome of grupo.itens) {
+      mapa[nome] = 0;
+    }
+  }
+  return mapa;
+}
+
+function obterAtributoDaPericia(nomePericia: string): ChaveAtributoD20 {
+  for (const grupo of GRUPOS_PERICIAS_D20) {
+    if (grupo.itens.includes(nomePericia)) {
+      return grupo.atributo;
+    }
+  }
+  return 'AGI';
 }
 
 interface ItemEquipamento {
@@ -28,8 +139,8 @@ interface ItemEquipamento {
 
 interface AtaqueNpc {
   nome: string;
-  formulaAcerto: string; // ex: "1d20+5" ou "2d6+3"
-  dano: string; // ex: "1d8+3"
+  formulaAcerto: string;
+  dano: string;
 }
 
 interface ItemMural {
@@ -41,10 +152,18 @@ interface ItemMural {
 interface DadosFichaCompleta {
   jogadorNome: string;
   classeOuArquetipo: string;
+  trilha?: string;
+  genese?: string;
+  modificacoes?: string;
+  nivel?: string;
   sanAtual: number;
   sanMax: number;
   atributos: AtributosFicha;
   pericias: Record<string, number>;
+  proficiencias?: string;
+  habilidades?: string;
+  passiva?: string;
+  poderes?: string;
   equipamentos: ItemEquipamento[];
   anotacoes: string;
   ataquesNpc?: AtaqueNpc[];
@@ -92,18 +211,14 @@ function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>): DadosFic
     }
   }
 
-  const atributosPadrao: AtributosFicha = {
-    forca: 1,
-    agilidade: 1,
-    intelecto: 1,
-    vigor: 1,
-    presenca: 1,
+  const atrRaw = (extras.atributos as Record<string, unknown>) || {};
+  const atributos: AtributosFicha = {
+    FOR: Number(atrRaw.FOR ?? atrRaw.forca ?? 1),
+    VIG: Number(atrRaw.VIG ?? atrRaw.vigor ?? 1),
+    AGI: Number(atrRaw.AGI ?? atrRaw.agilidade ?? 1),
+    INT: Number(atrRaw.INT ?? atrRaw.intelecto ?? 1),
+    DOM: Number(atrRaw.DOM ?? atrRaw.presenca ?? 1),
   };
-
-  const atributos =
-    extras.atributos && typeof extras.atributos === 'object'
-      ? { ...atributosPadrao, ...(extras.atributos as Partial<AtributosFicha>) }
-      : atributosPadrao;
 
   const pericias =
     extras.pericias && typeof extras.pericias === 'object'
@@ -121,10 +236,18 @@ function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>): DadosFic
   return {
     jogadorNome: String(p.donoNome ?? p.jogadorNome ?? extras.jogadorNome ?? 'Jogador'),
     classeOuArquetipo: String(extras.classeOuArquetipo ?? p.classeOuArquetipo ?? ''),
+    trilha: extras.trilha ? String(extras.trilha) : '',
+    genese: extras.genese ? String(extras.genese) : '',
+    modificacoes: extras.modificacoes ? String(extras.modificacoes) : '',
+    nivel: extras.nivel ? String(extras.nivel) : '',
     sanAtual: Number(extras.sanAtual ?? p.sanAtual ?? 20),
     sanMax: Number(extras.sanMax ?? p.sanMax ?? 20),
     atributos,
     pericias,
+    proficiencias: extras.proficiencias ? String(extras.proficiencias) : '',
+    habilidades: extras.habilidades ? String(extras.habilidades) : '',
+    passiva: extras.passiva ? String(extras.passiva) : '',
+    poderes: extras.poderes ? String(extras.poderes) : '',
     equipamentos,
     anotacoes: String(extras.anotacoes ?? p.notaMestre ?? p.anotacoes ?? ''),
     ataquesNpc,
@@ -132,7 +255,6 @@ function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>): DadosFic
   };
 }
 
-// Interpreta fórmulas como "1d20+5", "2d20+3", "2d8+4", "1d12-1"
 function executarExpressaoDados(expressao: string): {
   formulaLimpa: string;
   dadosRolados: string;
@@ -222,33 +344,35 @@ export function App() {
   const [fichaId, setFichaId] = useState<number | undefined>(undefined);
   const [nomePersonagem, setNomePersonagem] = useState('');
   const [classePersonagem, setClassePersonagem] = useState('');
+  const [trilhaPersonagem, setTrilhaPersonagem] = useState('');
+  const [genesePersonagem, setGenesePersonagem] = useState('');
+  const [modificacoesPersonagem, setModificacoesPersonagem] = useState('');
+  const [nivelPersonagem, setNivelPersonagem] = useState('');
+
   const [pvAtual, setPvAtual] = useState(20);
   const [pvMax, setPvMax] = useState(20);
   const [peAtual, setPeAtual] = useState(10);
   const [peMax, setPeMax] = useState(10);
   const [sanAtual, setSanAtual] = useState(20);
   const [sanMax, setSanMax] = useState(20);
+
   const [atributos, setAtributos] = useState<AtributosFicha>({
-    forca: 1,
-    agilidade: 1,
-    intelecto: 1,
-    vigor: 1,
-    presenca: 1,
+    FOR: 1,
+    VIG: 1,
+    AGI: 1,
+    INT: 1,
+    DOM: 1,
   });
-  const [pericias, setPericias] = useState<Record<string, number>>({
-    Luta: 0,
-    Pontaria: 0,
-    Reflexos: 0,
-    Fortitude: 0,
-    Vontade: 0,
-    Investigação: 0,
-    Percepção: 0,
-    Furtividade: 0,
-    Intimidação: 0,
-    Enganação: 0,
-    Medicina: 0,
-    Ocultismo: 0,
-  });
+  const [pericias, setPericias] = useState<Record<string, number>>(() =>
+    criarMapaPericiasPadraoD20()
+  );
+  const [filtroPericia, setFiltroPericia] = useState('');
+
+  const [proficiencias, setProficiencias] = useState('');
+  const [habilidades, setHabilidades] = useState('');
+  const [passiva, setPassiva] = useState('');
+  const [poderes, setPoderes] = useState('');
+
   const [equipamentos, setEquipamentos] = useState<ItemEquipamento[]>([]);
   const [novoItemNome, setNovoItemNome] = useState('');
   const [novoItemDetalhes, setNovoItemDetalhes] = useState('');
@@ -404,6 +528,10 @@ export function App() {
         setFichaId(minha.id);
         setNomePersonagem(minha.nome || '');
         setClassePersonagem(dados.classeOuArquetipo);
+        setTrilhaPersonagem(dados.trilha || '');
+        setGenesePersonagem(dados.genese || '');
+        setModificacoesPersonagem(dados.modificacoes || '');
+        setNivelPersonagem(dados.nivel || '');
         setPvAtual(minha.pvAtual ?? 20);
         setPvMax(minha.pvMax ?? 20);
         setPeAtual(Number(minha.recursoAtual ?? minha.peAtual ?? 10));
@@ -414,6 +542,10 @@ export function App() {
         if (Object.keys(dados.pericias).length > 0) {
           setPericias((prev) => ({ ...prev, ...dados.pericias }));
         }
+        setProficiencias(dados.proficiencias || '');
+        setHabilidades(dados.habilidades || '');
+        setPassiva(dados.passiva || '');
+        setPoderes(dados.poderes || '');
         setEquipamentos(dados.equipamentos);
         setAnotacoes(dados.anotacoes);
       }
@@ -541,10 +673,18 @@ export function App() {
       const dadosCompletos: DadosFichaCompleta = {
         jogadorNome: usuario.nome,
         classeOuArquetipo: classePersonagem,
+        trilha: trilhaPersonagem,
+        genese: genesePersonagem,
+        modificacoes: modificacoesPersonagem,
+        nivel: nivelPersonagem,
         sanAtual: Number(sanAtual),
         sanMax: Number(sanMax),
         atributos,
         pericias,
+        proficiencias,
+        habilidades,
+        passiva,
+        poderes,
         equipamentos,
         anotacoes,
       };
@@ -559,7 +699,7 @@ export function App() {
         recursoNome: 'PE',
         recursoAtual: Number(peAtual),
         recursoMax: Number(peMax),
-        iniciativa: Number(atributos.agilidade || 0),
+        iniciativa: Number(pericias['Iniciativa'] ?? atributos.AGI ?? 0),
         notaMestre: anotacoes,
         dadosJson: JSON.stringify(dadosCompletos),
       };
@@ -640,7 +780,7 @@ export function App() {
             : `NPC • Defesa ${npcDefesa}`,
         sanAtual: 0,
         sanMax: 0,
-        atributos: { forca: 1, agilidade: 1, intelecto: 1, vigor: 1, presenca: 1 },
+        atributos: { FOR: 1, VIG: 1, AGI: 1, INT: 1, DOM: 1 },
         pericias: Object.fromEntries(
           ataquesValidos.map((a) => [
             `${a.nome} (${a.formulaAcerto})`,
@@ -690,7 +830,7 @@ export function App() {
     }
   };
 
-  // Ajustar PV rápido de qualquer ficha (Monstro/NPC/Jogador)
+  // Ajustar PV rápido de qualquer ficha
   const handleAlterarPvEntidade = async (
     p: PersonagemDTO & Record<string, unknown>,
     delta: number
@@ -791,7 +931,7 @@ export function App() {
     }
   };
 
-  // Rolar expressão customizada (ex: "1d20+5" de um ataque de monstro ou dano de jogador)
+  // Rolar expressão customizada (ex: "1d20+5" ou dano)
   const rolarExpressaoNaMesa = async (
     autor: string,
     rotulo: string,
@@ -1280,7 +1420,7 @@ export function App() {
                 }
                 className="mb-4 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
               >
-                <option value="MAIOR_D20">Sistema D20 (Maior dado + Bônus)</option>
+                <option value="MAIOR_D20">Sistema D20 (Ficha Completa + Maior d20)</option>
                 <option value="SOMA_2D6">Sistema 2D6 (Soma + Bônus)</option>
               </select>
               <button
@@ -1322,6 +1462,7 @@ export function App() {
   });
 
   const alvoSelecionado = fichasNpcsEMonstros.find((m) => m.id === alvoSelecionadoId) || null;
+  const ehSistemaD20 = campanha.sistemaBase !== 'SOMA_2D6';
 
   // ==================== TELA 3: MESA ATIVA (WHITE DARK PLACE) ====================
   return (
@@ -1475,10 +1616,12 @@ export function App() {
                     type="button"
                     onClick={() => {
                       const bonus = pericias[periciaAtaqueJogador] ?? 0;
+                      const atrChave = obterAtributoDaPericia(periciaAtaqueJogador);
+                      const qtdDados = ehSistemaD20 ? Math.max(1, atributos[atrChave] || 1) : 1;
                       rolarTeste(
                         `Ataque (${periciaAtaqueJogador}) contra ${alvoSelecionado.nome}`,
                         bonus,
-                        1
+                        qtdDados
                       );
                     }}
                     className="w-full rounded-xl bg-red-600 py-2 text-xs font-black uppercase text-white hover:bg-red-700"
@@ -1531,7 +1674,11 @@ export function App() {
             <div className="space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-bold">Ficha de Personagem</h2>
+                  <h2 className="text-lg font-bold">
+                    {ehSistemaD20
+                      ? 'Ficha de Personagem (Sistema D20 Completo)'
+                      : 'Ficha de Personagem (Sistema 2D6)'}
+                  </h2>
                   {feedbackFicha && (
                     <p
                       className={`mt-1 text-xs font-semibold ${
@@ -1551,26 +1698,105 @@ export function App() {
                 </button>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <input
-                  type="text"
-                  placeholder="Nome do Personagem"
-                  value={nomePersonagem}
-                  onChange={(e) => setNomePersonagem(e.target.value)}
-                  className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Classe / Arquétipo / Origem"
-                  value={classePersonagem}
-                  onChange={(e) => setClassePersonagem(e.target.value)}
-                  className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm"
-                />
-              </div>
+              {/* IDENTIFICAÇÃO DO PERSONAGEM */}
+              {ehSistemaD20 ? (
+                <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                      Nomes
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Nome do Personagem"
+                      value={nomePersonagem}
+                      onChange={(e) => setNomePersonagem(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                      Classe
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: Combatente / Ocultista"
+                      value={classePersonagem}
+                      onChange={(e) => setClassePersonagem(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                      Trilha
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: Aniquilador / Graduado"
+                      value={trilhaPersonagem}
+                      onChange={(e) => setTrilhaPersonagem(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                      Gênese
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Origem / Linhagem"
+                      value={genesePersonagem}
+                      onChange={(e) => setGenesePersonagem(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                      Modificações
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Alterações / Cicatrizes"
+                      value={modificacoesPersonagem}
+                      onChange={(e) => setModificacoesPersonagem(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                      Nível
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: Nível 5 / 25%"
+                      value={nivelPersonagem}
+                      onChange={(e) => setNivelPersonagem(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    placeholder="Nome do Personagem"
+                    value={nomePersonagem}
+                    onChange={(e) => setNomePersonagem(e.target.value)}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Arquétipo / Conceito"
+                    value={classePersonagem}
+                    onChange={(e) => setClassePersonagem(e.target.value)}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+              )}
 
+              {/* PONTOS DE VIDA / PONTOS DE ESFORÇO / SANIDADE */}
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
-                  <span className="text-xs font-bold text-red-400">VIDA (PV)</span>
+                  <span className="text-xs font-bold text-red-400">➖ PONTOS VIDA (PV)</span>
                   <div className="mt-1 flex items-center gap-2">
                     <input
                       type="number"
@@ -1588,7 +1814,7 @@ export function App() {
                   </div>
                 </div>
                 <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
-                  <span className="text-xs font-bold text-amber-400">ESFORÇO (PE)</span>
+                  <span className="text-xs font-bold text-amber-400">➖ PONTOS ESFORÇO (PE)</span>
                   <div className="mt-1 flex items-center gap-2">
                     <input
                       type="number"
@@ -1606,7 +1832,7 @@ export function App() {
                   </div>
                 </div>
                 <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
-                  <span className="text-xs font-bold text-sky-400">SANIDADE (SAN)</span>
+                  <span className="text-xs font-bold text-sky-400">➖ SANIDADE (SAN)</span>
                   <div className="mt-1 flex items-center gap-2">
                     <input
                       type="number"
@@ -1625,17 +1851,18 @@ export function App() {
                 </div>
               </div>
 
+              {/* ATRIBUTOS: FOR, VIG, AGI, INT, DOM */}
               <div>
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  Atributos (clique para rolar com o valor atual)
+                  ATRIBUTOS (clique em Rolar para jogar os dados do atributo)
                 </h3>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                  {(Object.keys(atributos) as (keyof AtributosFicha)[]).map((attr) => (
+                  {(['FOR', 'VIG', 'AGI', 'INT', 'DOM'] as ChaveAtributoD20[]).map((attr) => (
                     <div
                       key={attr}
                       className="flex flex-col items-center rounded-xl border border-zinc-800 bg-zinc-950 p-3"
                     >
-                      <span className="text-[11px] font-bold uppercase text-zinc-400">{attr}</span>
+                      <span className="text-xs font-black uppercase text-zinc-300">{attr}</span>
                       <input
                         type="number"
                         value={atributos[attr]}
@@ -1647,7 +1874,11 @@ export function App() {
                       <button
                         type="button"
                         onClick={() =>
-                          rolarTeste(`Atributo ${attr.toUpperCase()}`, atributos[attr], atributos[attr])
+                          rolarTeste(
+                            `Atributo ${attr}`,
+                            ehSistemaD20 ? 0 : atributos[attr],
+                            atributos[attr]
+                          )
                         }
                         className="w-full rounded-lg bg-red-600/90 py-1 text-[11px] font-bold text-white hover:bg-red-600"
                       >
@@ -1658,45 +1889,204 @@ export function App() {
                 </div>
               </div>
 
-              <div>
-                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  Perícias (Bônus atualizado em tempo real)
-                </h3>
-                <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
-                  {Object.entries(pericias).map(([nomePericia, valor]) => (
-                    <div
-                      key={nomePericia}
-                      className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2"
-                    >
-                      <span className="text-xs font-semibold">{nomePericia}</span>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          value={valor}
-                          onChange={(e) =>
-                            setPericias((prev) => ({
-                              ...prev,
-                              [nomePericia]: Number(e.target.value),
-                            }))
-                          }
-                          className="w-14 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 text-center text-xs font-bold"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => rolarTeste(`Perícia ${nomePericia}`, valor, 1)}
-                          className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
-                        >
-                          Rolar
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              {/* PERÍCIAS: COMPLETA AGRUPADA (D20) OU COMPACTA (2D6) */}
+              {ehSistemaD20 ? (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                      Perícias por Atributo (rola d20 do atributo + bônus)
+                    </h3>
+                    <input
+                      type="text"
+                      placeholder="Filtrar perícia (ex: Ocultismo, Luta...)"
+                      value={filtroPericia}
+                      onChange={(e) => setFiltroPericia(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs sm:w-64"
+                    />
+                  </div>
 
+                  {GRUPOS_PERICIAS_D20.map((grupo) => {
+                    const itensFiltrados = grupo.itens.filter((nomeP) =>
+                      nomeP.toLowerCase().includes(filtroPericia.trim().toLowerCase())
+                    );
+                    if (itensFiltrados.length === 0) return null;
+
+                    return (
+                      <div
+                        key={grupo.titulo}
+                        className="space-y-2 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 p-4"
+                      >
+                        <div className="flex items-center justify-between border-b border-zinc-800 pb-1.5">
+                          <h4 className={`text-xs font-black uppercase tracking-wider ${grupo.cor}`}>
+                            *{grupo.titulo}* ({grupo.atributo}: {atributos[grupo.atributo]}d20)
+                          </h4>
+                          <span className="text-[10px] text-zinc-500">
+                            {itensFiltrados.length} perícia(s)
+                          </span>
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+                          {itensFiltrados.map((nomePericia) => {
+                            const valor = pericias[nomePericia] ?? 0;
+                            const qtdDadosAtributo = Math.max(1, atributos[grupo.atributo] || 1);
+
+                            return (
+                              <div
+                                key={nomePericia}
+                                className="flex items-center justify-between gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-2.5 py-2"
+                              >
+                                <span
+                                  className="truncate text-xs font-semibold text-zinc-200"
+                                  title={nomePericia}
+                                >
+                                  {nomePericia}
+                                </span>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <input
+                                    type="number"
+                                    value={valor}
+                                    onChange={(e) =>
+                                      setPericias((prev) => ({
+                                        ...prev,
+                                        [nomePericia]: Number(e.target.value),
+                                      }))
+                                    }
+                                    className="w-12 rounded border border-zinc-800 bg-zinc-950 px-1 py-1 text-center text-xs font-bold text-white"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      rolarTeste(
+                                        `${nomePericia} (${grupo.atributo})`,
+                                        valor,
+                                        qtdDadosAtributo
+                                      )
+                                    }
+                                    className="rounded-lg bg-red-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-red-700"
+                                  >
+                                    Rolar
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div>
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
+                    Perícias (Bônus atualizado em tempo real)
+                  </h3>
+                  <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+                    {[
+                      'Luta',
+                      'Pontaria',
+                      'Reflexo',
+                      'Fortitude',
+                      'Vontade',
+                      'Investigação',
+                      'Percepção',
+                      'Furtividade',
+                      'Intimidação',
+                      'Enganação',
+                      'Medicina',
+                      'Ocultismo',
+                    ].map((nomePericia) => {
+                      const valor = pericias[nomePericia] ?? 0;
+                      return (
+                        <div
+                          key={nomePericia}
+                          className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2"
+                        >
+                          <span className="text-xs font-semibold">{nomePericia}</span>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              value={valor}
+                              onChange={(e) =>
+                                setPericias((prev) => ({
+                                  ...prev,
+                                  [nomePericia]: Number(e.target.value),
+                                }))
+                              }
+                              className="w-14 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 text-center text-xs font-bold"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => rolarTeste(`Perícia ${nomePericia}`, valor, 1)}
+                              className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
+                            >
+                              Rolar
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* SEÇÕES ESPECÍFICAS DA FICHA D20: PROFICIÊNCIAS, HABILIDADES, PASSIVA, PODERES */}
+              {ehSistemaD20 && (
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                      PROFICIÊNCIAS
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={proficiencias}
+                      onChange={(e) => setProficiencias(e.target.value)}
+                      placeholder="- Armas simples, proteções leves..."
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                      PASSIVA
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={passiva}
+                      onChange={(e) => setPassiva(e.target.value)}
+                      placeholder="- Efeitos passivos permanentes..."
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                      HABILIDADES
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={habilidades}
+                      onChange={(e) => setHabilidades(e.target.value)}
+                      placeholder="- Habilidades de classe, trilha e gênese..."
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                      PODERES
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={poderes}
+                      onChange={(e) => setPoderes(e.target.value)}
+                      placeholder="- Poderes, rituais ou técnicas especiais..."
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* INVENTÁRIO / EQUIPAMENTOS */}
               <div>
-                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  Equipamentos & Itens em Uso
+                <h3 className="mb-2 text-xs font-black uppercase tracking-wider text-zinc-300">
+                  INVENTÁRIO & EQUIPAMENTOS
                 </h3>
                 <div className="mb-3 flex flex-wrap gap-2">
                   <input
@@ -1708,7 +2098,7 @@ export function App() {
                   />
                   <input
                     type="text"
-                    placeholder="Dano / Efeito / Peso"
+                    placeholder="Dano / Efeito / Espaços"
                     value={novoItemDetalhes}
                     onChange={(e) => setNovoItemDetalhes(e.target.value)}
                     className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
@@ -1736,7 +2126,7 @@ export function App() {
                       className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
                     >
                       <div>
-                        <span className="font-bold text-white">{item.nome}</span>
+                        <span className="font-bold text-white">- {item.nome}</span>
                         {item.detalhes && (
                           <span className="ml-2 text-zinc-400">({item.detalhes})</span>
                         )}
@@ -1755,15 +2145,16 @@ export function App() {
                 </div>
               </div>
 
+              {/* ANOTAÇÕES GERAIS */}
               <div>
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  Habilidades, Poderes e Anotações
+                  Anotações Gerais / História
                 </h3>
                 <textarea
                   rows={3}
                   value={anotacoes}
                   onChange={(e) => setAnotacoes(e.target.value)}
-                  placeholder="Descreva habilidades, rituais, poderes ou notas do personagem..."
+                  placeholder="Anotações extras da sessão ou história do personagem..."
                   className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
                 />
               </div>
@@ -1773,7 +2164,6 @@ export function App() {
           {/* ABA 2: PAINEL DE JOGADORES + CRIADOR/EDITOR DE MONSTROS & NPCs */}
           {abaAtiva === 'JOGADORES' && (
             <div className="space-y-6">
-              {/* CRIADOR / EDITOR RÁPIDO DE MONSTROS & NPCs (MESTRE) */}
               {usuario.papel === 'MESTRE' && (
                 <form
                   onSubmit={handleSalvarNpcOuMonstro}
@@ -1880,7 +2270,7 @@ export function App() {
                     </div>
                   </div>
 
-                  {/* LISTA DE ATAQUES PERSONALIZADOS (ATAQUE 1, ATAQUE 2, ATAQUE 3...) */}
+                  {/* LISTA DE ATAQUES PERSONALIZADOS */}
                   <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
@@ -2069,7 +2459,6 @@ export function App() {
                             )}
                           </div>
 
-                          {/* BARRA DE PV */}
                           <div className="mt-3 flex items-center justify-between rounded-xl bg-zinc-950 p-2.5">
                             <div>
                               <span className="block text-[10px] font-bold text-red-400">
@@ -2107,7 +2496,6 @@ export function App() {
                             )}
                           </div>
 
-                          {/* ATAQUES DO MONSTRO / NPC */}
                           {dadosNpc.ataquesNpc && dadosNpc.ataquesNpc.length > 0 && (
                             <div className="mt-2.5 space-y-1.5">
                               {dadosNpc.ataquesNpc.map((atq, aIdx) => (
@@ -2208,6 +2596,7 @@ export function App() {
                                 {dadosCard.classeOuArquetipo
                                   ? ` • ${dadosCard.classeOuArquetipo}`
                                   : ''}
+                                {dadosCard.nivel ? ` (${dadosCard.nivel})` : ''}
                               </p>
                             </div>
                             {usuario.papel === 'MESTRE' && (
@@ -2528,7 +2917,7 @@ export function App() {
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-red-800/50 bg-zinc-950 p-6 text-zinc-100 shadow-2xl"
+                className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-red-800/50 bg-zinc-950 p-6 text-zinc-100 shadow-2xl"
               >
                 <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
                   <div>
@@ -2538,8 +2927,17 @@ export function App() {
                     <h2 className="text-xl font-black text-white">{fichaInspecionada.nome}</h2>
                     <p className="text-xs text-zinc-400">
                       Criador / Jogador: <strong className="text-zinc-200">{dados.jogadorNome}</strong>
-                      {dados.classeOuArquetipo ? ` • ${dados.classeOuArquetipo}` : ''}
+                      {dados.classeOuArquetipo ? ` • Classe: ${dados.classeOuArquetipo}` : ''}
+                      {dados.trilha ? ` • Trilha: ${dados.trilha}` : ''}
+                      {dados.nivel ? ` • Nível: ${dados.nivel}` : ''}
                     </p>
+                    {(dados.genese || dados.modificacoes) && (
+                      <p className="mt-0.5 text-xs text-zinc-400">
+                        {dados.genese ? `Gênese: ${dados.genese}` : ''}
+                        {dados.genese && dados.modificacoes ? ' • ' : ''}
+                        {dados.modificacoes ? `Modificações: ${dados.modificacoes}` : ''}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -2564,19 +2962,19 @@ export function App() {
                 <div className="space-y-4">
                   <div className="grid grid-cols-3 gap-3 text-center">
                     <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                      <span className="text-xs font-bold text-red-400">PV</span>
+                      <span className="text-xs font-bold text-red-400">PONTOS VIDA (PV)</span>
                       <p className="text-lg font-black">
                         {fichaInspecionada.pvAtual} / {fichaInspecionada.pvMax}
                       </p>
                     </div>
                     <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                      <span className="text-xs font-bold text-amber-400">PE</span>
+                      <span className="text-xs font-bold text-amber-400">PONTOS ESFORÇO (PE)</span>
                       <p className="text-lg font-black">
                         {peInspAtual} / {peInspMax}
                       </p>
                     </div>
                     <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                      <span className="text-xs font-bold text-sky-400">SAN</span>
+                      <span className="text-xs font-bold text-sky-400">SANIDADE (SAN)</span>
                       <p className="text-lg font-black">
                         {dados.sanAtual} / {dados.sanMax}
                       </p>
@@ -2584,11 +2982,13 @@ export function App() {
                   </div>
 
                   <div>
-                    <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">Atributos</h4>
-                    <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
+                    <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">ATRIBUTOS</h4>
+                    <div className="grid grid-cols-5 gap-2 text-center">
                       {entradasAtributos.map(([k, v]) => (
                         <div key={k} className="rounded-xl border border-zinc-800 bg-zinc-900 p-2">
-                          <span className="block text-[10px] uppercase text-zinc-400">{k}</span>
+                          <span className="block text-[10px] font-bold uppercase text-zinc-400">
+                            {k}
+                          </span>
                           <span className="text-base font-black text-white">{String(v)}</span>
                         </div>
                       ))}
@@ -2600,14 +3000,14 @@ export function App() {
                     {entradasPericias.length === 0 ? (
                       <p className="text-xs text-zinc-500">Nenhuma perícia preenchida ainda.</p>
                     ) : (
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                         {entradasPericias.map(([k, v]) => (
                           <div
                             key={k}
-                            className="flex justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs"
+                            className="flex justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs"
                           >
-                            <span className="text-zinc-300">{k}</span>
-                            <strong className="text-red-400">
+                            <span className="truncate text-zinc-300">{k}</span>
+                            <strong className="ml-2 text-red-400">
                               {Number(v) >= 0 ? `+${v}` : String(v)}
                             </strong>
                           </div>
@@ -2616,9 +3016,54 @@ export function App() {
                     )}
                   </div>
 
+                  {(dados.proficiencias || dados.passiva || dados.habilidades || dados.poderes) && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {dados.proficiencias && (
+                        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                          <h4 className="mb-1 text-[11px] font-black uppercase text-zinc-400">
+                            PROFICIÊNCIAS
+                          </h4>
+                          <p className="whitespace-pre-wrap text-xs text-zinc-200">
+                            {dados.proficiencias}
+                          </p>
+                        </div>
+                      )}
+                      {dados.passiva && (
+                        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                          <h4 className="mb-1 text-[11px] font-black uppercase text-zinc-400">
+                            PASSIVA
+                          </h4>
+                          <p className="whitespace-pre-wrap text-xs text-zinc-200">
+                            {dados.passiva}
+                          </p>
+                        </div>
+                      )}
+                      {dados.habilidades && (
+                        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                          <h4 className="mb-1 text-[11px] font-black uppercase text-zinc-400">
+                            HABILIDADES
+                          </h4>
+                          <p className="whitespace-pre-wrap text-xs text-zinc-200">
+                            {dados.habilidades}
+                          </p>
+                        </div>
+                      )}
+                      {dados.poderes && (
+                        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                          <h4 className="mb-1 text-[11px] font-black uppercase text-zinc-400">
+                            PODERES
+                          </h4>
+                          <p className="whitespace-pre-wrap text-xs text-zinc-200">
+                            {dados.poderes}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div>
                     <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">
-                      Equipamentos e Ataques
+                      INVENTÁRIO & EQUIPAMENTOS
                     </h4>
                     {dados.equipamentos.length === 0 ? (
                       <p className="text-xs text-zinc-500">Nenhum item equipado.</p>
@@ -2629,7 +3074,7 @@ export function App() {
                             key={i}
                             className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs"
                           >
-                            <strong className="text-white">{item.nome}</strong>
+                            <strong className="text-white">- {item.nome}</strong>
                             {item.detalhes && (
                               <span className="ml-2 text-zinc-400">— {item.detalhes}</span>
                             )}
@@ -2642,7 +3087,7 @@ export function App() {
                   {dados.anotacoes && (
                     <div>
                       <h4 className="mb-1 text-xs font-bold uppercase text-zinc-400">
-                        Habilidades e Notas
+                        Anotações Gerais
                       </h4>
                       <p className="whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">
                         {dados.anotacoes}
