@@ -14,14 +14,44 @@ const API_BASE_URL =
   'https://grimorio-api-2.onrender.com/api';
 
 type ChaveAtributoD20 = 'FOR' | 'VIG' | 'AGI' | 'INT' | 'DOM';
+type ChaveAtributo2D6 = 'Corpo' | 'Intelecto' | 'Instinto' | 'Presenca' | 'Vontade';
 
-interface AtributosFicha {
+interface AtributosFichaD20 {
   FOR: number;
   VIG: number;
   AGI: number;
   INT: number;
   DOM: number;
 }
+
+interface AtributosFicha2D6 {
+  Corpo: number;
+  Intelecto: number;
+  Instinto: number;
+  Presenca: number;
+  Vontade: number;
+}
+
+const LABELS_ATRIBUTOS_2D6: Record<ChaveAtributo2D6, string> = {
+  Corpo: 'Corpo',
+  Intelecto: 'Intelecto',
+  Instinto: 'Instinto',
+  Presenca: 'Presença',
+  Vontade: 'Vontade',
+};
+
+const PERICIAS_2D6: string[] = [
+  'Combate',
+  'Esquiva / Defesa',
+  'Investigação',
+  'Medicina',
+  'Furtividade',
+  'Tecnologia',
+  'Percepção',
+  'Ocultismo / Paranormal',
+  'Persuasão / Intimidação',
+  'Vontade / Resistência',
+];
 
 interface GrupoPericiasD20 {
   atributo: ChaveAtributoD20;
@@ -113,17 +143,22 @@ const GRUPOS_PERICIAS_D20: GrupoPericiasD20[] = [
   },
 ];
 
-function criarMapaPericiasPadraoD20(): Record<string, number> {
+function criarMapaPericiasPadrao(): Record<string, number> {
   const mapa: Record<string, number> = {};
   for (const grupo of GRUPOS_PERICIAS_D20) {
     for (const nome of grupo.itens) {
       mapa[nome] = 0;
     }
   }
+  for (const nome2d6 of PERICIAS_2D6) {
+    if (mapa[nome2d6] === undefined) {
+      mapa[nome2d6] = 0;
+    }
+  }
   return mapa;
 }
 
-function obterAtributoDaPericia(nomePericia: string): ChaveAtributoD20 {
+function obterAtributoDaPericiaD20(nomePericia: string): ChaveAtributoD20 {
   for (const grupo of GRUPOS_PERICIAS_D20) {
     if (grupo.itens.includes(nomePericia)) {
       return grupo.atributo;
@@ -158,12 +193,14 @@ interface DadosFichaCompleta {
   nivel?: string;
   sanAtual: number;
   sanMax: number;
-  atributos: AtributosFicha;
+  atributos: AtributosFichaD20;
+  atributos2d6?: AtributosFicha2D6;
   pericias: Record<string, number>;
   proficiencias?: string;
   habilidades?: string;
   passiva?: string;
   poderes?: string;
+  magias2d6?: string;
   equipamentos: ItemEquipamento[];
   anotacoes: string;
   ataquesNpc?: AtaqueNpc[];
@@ -212,12 +249,21 @@ function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>): DadosFic
   }
 
   const atrRaw = (extras.atributos as Record<string, unknown>) || {};
-  const atributos: AtributosFicha = {
+  const atributos: AtributosFichaD20 = {
     FOR: Number(atrRaw.FOR ?? atrRaw.forca ?? 1),
     VIG: Number(atrRaw.VIG ?? atrRaw.vigor ?? 1),
     AGI: Number(atrRaw.AGI ?? atrRaw.agilidade ?? 1),
     INT: Number(atrRaw.INT ?? atrRaw.intelecto ?? 1),
     DOM: Number(atrRaw.DOM ?? atrRaw.presenca ?? 1),
+  };
+
+  const atr2d6Raw = (extras.atributos2d6 as Record<string, unknown>) || {};
+  const atributos2d6: AtributosFicha2D6 = {
+    Corpo: Number(atr2d6Raw.Corpo ?? 0),
+    Intelecto: Number(atr2d6Raw.Intelecto ?? 0),
+    Instinto: Number(atr2d6Raw.Instinto ?? 0),
+    Presenca: Number(atr2d6Raw.Presenca ?? 0),
+    Vontade: Number(atr2d6Raw.Vontade ?? 0),
   };
 
   const pericias =
@@ -243,11 +289,13 @@ function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>): DadosFic
     sanAtual: Number(extras.sanAtual ?? p.sanAtual ?? 20),
     sanMax: Number(extras.sanMax ?? p.sanMax ?? 20),
     atributos,
+    atributos2d6,
     pericias,
     proficiencias: extras.proficiencias ? String(extras.proficiencias) : '',
     habilidades: extras.habilidades ? String(extras.habilidades) : '',
     passiva: extras.passiva ? String(extras.passiva) : '',
     poderes: extras.poderes ? String(extras.poderes) : '',
+    magias2d6: extras.magias2d6 ? String(extras.magias2d6) : '',
     equipamentos,
     anotacoes: String(extras.anotacoes ?? p.notaMestre ?? p.anotacoes ?? ''),
     ataquesNpc,
@@ -356,15 +404,26 @@ export function App() {
   const [sanAtual, setSanAtual] = useState(20);
   const [sanMax, setSanMax] = useState(20);
 
-  const [atributos, setAtributos] = useState<AtributosFicha>({
+  // Atributos D20
+  const [atributos, setAtributos] = useState<AtributosFichaD20>({
     FOR: 1,
     VIG: 1,
     AGI: 1,
     INT: 1,
     DOM: 1,
   });
+
+  // Atributos 2D6 (A Última Evidência)
+  const [atributos2d6, setAtributos2d6] = useState<AtributosFicha2D6>({
+    Corpo: 0,
+    Intelecto: 0,
+    Instinto: 0,
+    Presenca: 0,
+    Vontade: 0,
+  });
+
   const [pericias, setPericias] = useState<Record<string, number>>(() =>
-    criarMapaPericiasPadraoD20()
+    criarMapaPericiasPadrao()
   );
   const [filtroPericia, setFiltroPericia] = useState('');
 
@@ -372,6 +431,7 @@ export function App() {
   const [habilidades, setHabilidades] = useState('');
   const [passiva, setPassiva] = useState('');
   const [poderes, setPoderes] = useState('');
+  const [magias2d6, setMagias2d6] = useState('');
 
   const [equipamentos, setEquipamentos] = useState<ItemEquipamento[]>([]);
   const [novoItemNome, setNovoItemNome] = useState('');
@@ -445,6 +505,7 @@ export function App() {
     fecharInspecaoFicha();
     if (novaCampanha) {
       localStorage.setItem('wdp_campanha', JSON.stringify(novaCampanha));
+      setPericiaAtaqueJogador(novaCampanha.sistemaBase === 'SOMA_2D6' ? 'Combate' : 'Luta');
     } else {
       localStorage.removeItem('wdp_campanha');
     }
@@ -539,6 +600,7 @@ export function App() {
         setSanAtual(dados.sanAtual);
         setSanMax(dados.sanMax);
         setAtributos(dados.atributos);
+        if (dados.atributos2d6) setAtributos2d6(dados.atributos2d6);
         if (Object.keys(dados.pericias).length > 0) {
           setPericias((prev) => ({ ...prev, ...dados.pericias }));
         }
@@ -546,6 +608,7 @@ export function App() {
         setHabilidades(dados.habilidades || '');
         setPassiva(dados.passiva || '');
         setPoderes(dados.poderes || '');
+        setMagias2d6(dados.magias2d6 || '');
         setEquipamentos(dados.equipamentos);
         setAnotacoes(dados.anotacoes);
       }
@@ -680,11 +743,13 @@ export function App() {
         sanAtual: Number(sanAtual),
         sanMax: Number(sanMax),
         atributos,
+        atributos2d6,
         pericias,
         proficiencias,
         habilidades,
         passiva,
         poderes,
+        magias2d6,
         equipamentos,
         anotacoes,
       };
@@ -699,7 +764,11 @@ export function App() {
         recursoNome: 'PE',
         recursoAtual: Number(peAtual),
         recursoMax: Number(peMax),
-        iniciativa: Number(pericias['Iniciativa'] ?? atributos.AGI ?? 0),
+        iniciativa: Number(
+          campanha.sistemaBase === 'SOMA_2D6'
+            ? atributos2d6.Instinto
+            : pericias['Iniciativa'] ?? atributos.AGI ?? 0
+        ),
         notaMestre: anotacoes,
         dadosJson: JSON.stringify(dadosCompletos),
       };
@@ -931,7 +1000,7 @@ export function App() {
     }
   };
 
-  // Rolar expressão customizada (ex: "1d20+5" ou dano)
+  // Rolar expressão customizada
   const rolarExpressaoNaMesa = async (
     autor: string,
     rotulo: string,
@@ -1421,7 +1490,7 @@ export function App() {
                 className="mb-4 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
               >
                 <option value="MAIOR_D20">Sistema D20 (Ficha Completa + Maior d20)</option>
-                <option value="SOMA_2D6">Sistema 2D6 (Soma + Bônus)</option>
+                <option value="SOMA_2D6">Sistema 2D6 (A Última Evidência — Soma 2d6)</option>
               </select>
               <button
                 type="submit"
@@ -1603,11 +1672,14 @@ export function App() {
                     onChange={(e) => setPericiaAtaqueJogador(e.target.value)}
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs font-bold text-white"
                   >
-                    {Object.entries(pericias).map(([nomeP, val]) => (
-                      <option key={nomeP} value={nomeP}>
-                        {nomeP} ({val >= 0 ? `+${val}` : val})
-                      </option>
-                    ))}
+                    {(ehSistemaD20 ? Object.keys(pericias) : PERICIAS_2D6).map((nomeP) => {
+                      const val = pericias[nomeP] ?? 0;
+                      return (
+                        <option key={nomeP} value={nomeP}>
+                          {nomeP} ({val >= 0 ? `+${val}` : val})
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -1616,7 +1688,7 @@ export function App() {
                     type="button"
                     onClick={() => {
                       const bonus = pericias[periciaAtaqueJogador] ?? 0;
-                      const atrChave = obterAtributoDaPericia(periciaAtaqueJogador);
+                      const atrChave = obterAtributoDaPericiaD20(periciaAtaqueJogador);
                       const qtdDados = ehSistemaD20 ? Math.max(1, atributos[atrChave] || 1) : 1;
                       rolarTeste(
                         `Ataque (${periciaAtaqueJogador}) contra ${alvoSelecionado.nome}`,
@@ -1677,7 +1749,7 @@ export function App() {
                   <h2 className="text-lg font-bold">
                     {ehSistemaD20
                       ? 'Ficha de Personagem (Sistema D20 Completo)'
-                      : 'Ficha de Personagem (Sistema 2D6)'}
+                      : 'Ficha — A Última Evidência (Sistema 2D6)'}
                   </h2>
                   {feedbackFicha && (
                     <p
@@ -1778,14 +1850,14 @@ export function App() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <input
                     type="text"
-                    placeholder="Nome do Personagem"
+                    placeholder="Nome do Investigador / Personagem"
                     value={nomePersonagem}
                     onChange={(e) => setNomePersonagem(e.target.value)}
                     className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm"
                   />
                   <input
                     type="text"
-                    placeholder="Arquétipo / Conceito"
+                    placeholder="Ocupação / Arquétipo / Origem"
                     value={classePersonagem}
                     onChange={(e) => setClassePersonagem(e.target.value)}
                     className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm"
@@ -1851,45 +1923,85 @@ export function App() {
                 </div>
               </div>
 
-              {/* ATRIBUTOS: FOR, VIG, AGI, INT, DOM */}
-              <div>
-                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  ATRIBUTOS (clique em Rolar para jogar os dados do atributo)
-                </h3>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                  {(['FOR', 'VIG', 'AGI', 'INT', 'DOM'] as ChaveAtributoD20[]).map((attr) => (
-                    <div
-                      key={attr}
-                      className="flex flex-col items-center rounded-xl border border-zinc-800 bg-zinc-950 p-3"
-                    >
-                      <span className="text-xs font-black uppercase text-zinc-300">{attr}</span>
-                      <input
-                        type="number"
-                        value={atributos[attr]}
-                        onChange={(e) =>
-                          setAtributos((prev) => ({ ...prev, [attr]: Number(e.target.value) }))
-                        }
-                        className="my-1.5 w-16 rounded-lg border border-zinc-800 bg-zinc-900 py-1 text-center text-lg font-black text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          rolarTeste(
-                            `Atributo ${attr}`,
-                            ehSistemaD20 ? 0 : atributos[attr],
-                            atributos[attr]
-                          )
-                        }
-                        className="w-full rounded-lg bg-red-600/90 py-1 text-[11px] font-bold text-white hover:bg-red-600"
+              {/* ATRIBUTOS: D20 vs 2D6 (A ÚLTIMA EVIDÊNCIA) */}
+              {ehSistemaD20 ? (
+                <div>
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
+                    ATRIBUTOS (clique em Rolar para jogar os dados do atributo)
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {(['FOR', 'VIG', 'AGI', 'INT', 'DOM'] as ChaveAtributoD20[]).map((attr) => (
+                      <div
+                        key={attr}
+                        className="flex flex-col items-center rounded-xl border border-zinc-800 bg-zinc-950 p-3"
                       >
-                        Rolar
-                      </button>
-                    </div>
-                  ))}
+                        <span className="text-xs font-black uppercase text-zinc-300">{attr}</span>
+                        <input
+                          type="number"
+                          value={atributos[attr]}
+                          onChange={(e) =>
+                            setAtributos((prev) => ({ ...prev, [attr]: Number(e.target.value) }))
+                          }
+                          className="my-1.5 w-16 rounded-lg border border-zinc-800 bg-zinc-900 py-1 text-center text-lg font-black text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => rolarTeste(`Atributo ${attr}`, 0, atributos[attr])}
+                          className="w-full rounded-lg bg-red-600/90 py-1 text-[11px] font-bold text-white hover:bg-red-600"
+                        >
+                          Rolar
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div>
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
+                    ATRIBUTOS — A ÚLTIMA EVIDÊNCIA (rola 2d6 + valor do atributo)
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {(
+                      ['Corpo', 'Intelecto', 'Instinto', 'Presenca', 'Vontade'] as ChaveAtributo2D6[]
+                    ).map((attr) => (
+                      <div
+                        key={attr}
+                        className="flex flex-col items-center rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                      >
+                        <span className="text-xs font-black uppercase text-zinc-300">
+                          {LABELS_ATRIBUTOS_2D6[attr]}
+                        </span>
+                        <input
+                          type="number"
+                          value={atributos2d6[attr]}
+                          onChange={(e) =>
+                            setAtributos2d6((prev) => ({
+                              ...prev,
+                              [attr]: Number(e.target.value),
+                            }))
+                          }
+                          className="my-1.5 w-16 rounded-lg border border-zinc-800 bg-zinc-900 py-1 text-center text-lg font-black text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            rolarTeste(
+                              `Atributo ${LABELS_ATRIBUTOS_2D6[attr]}`,
+                              atributos2d6[attr],
+                              2
+                            )
+                          }
+                          className="w-full rounded-lg bg-red-600/90 py-1 text-[11px] font-bold text-white hover:bg-red-600"
+                        >
+                          Rolar 2d6
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-              {/* PERÍCIAS: COMPLETA AGRUPADA (D20) OU COMPACTA (2D6) */}
+              {/* PERÍCIAS: COMPLETA AGRUPADA (D20) OU SISTEMA 2D6 */}
               {ehSistemaD20 ? (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1976,55 +2088,57 @@ export function App() {
                   })}
                 </div>
               ) : (
-                <div>
-                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                    Perícias (Bônus atualizado em tempo real)
-                  </h3>
-                  <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
-                    {[
-                      'Luta',
-                      'Pontaria',
-                      'Reflexo',
-                      'Fortitude',
-                      'Vontade',
-                      'Investigação',
-                      'Percepção',
-                      'Furtividade',
-                      'Intimidação',
-                      'Enganação',
-                      'Medicina',
-                      'Ocultismo',
-                    ].map((nomePericia) => {
-                      const valor = pericias[nomePericia] ?? 0;
-                      return (
-                        <div
-                          key={nomePericia}
-                          className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2"
-                        >
-                          <span className="text-xs font-semibold">{nomePericia}</span>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              value={valor}
-                              onChange={(e) =>
-                                setPericias((prev) => ({
-                                  ...prev,
-                                  [nomePericia]: Number(e.target.value),
-                                }))
-                              }
-                              className="w-14 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 text-center text-xs font-bold"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => rolarTeste(`Perícia ${nomePericia}`, valor, 1)}
-                              className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
-                            >
-                              Rolar
-                            </button>
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
+                      Perícias (rola 2d6 + bônus da perícia)
+                    </h3>
+                    <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+                      {PERICIAS_2D6.map((nomePericia) => {
+                        const valor = pericias[nomePericia] ?? 0;
+                        return (
+                          <div
+                            key={nomePericia}
+                            className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2"
+                          >
+                            <span className="text-xs font-semibold">{nomePericia}</span>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                value={valor}
+                                onChange={(e) =>
+                                  setPericias((prev) => ({
+                                    ...prev,
+                                    [nomePericia]: Number(e.target.value),
+                                  }))
+                                }
+                                className="w-14 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 text-center text-xs font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => rolarTeste(`Perícia ${nomePericia}`, valor, 2)}
+                                className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
+                              >
+                                Rolar
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                      Magias & Rituais (Boas, Profanas, Proteção, Cura, Ataque, Invocação)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={magias2d6}
+                      onChange={(e) => setMagias2d6(e.target.value)}
+                      placeholder="Liste suas magias, tipo (Cura, Proteção, Profana, Ataque...) e efeito/dano..."
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                    />
                   </div>
                 </div>
               )}
@@ -2177,7 +2291,7 @@ export function App() {
                           : 'Criador Rápido de Monstros & NPCs'}
                       </h2>
                       <p className="text-xs text-zinc-400">
-                        Configure PV, Defesa e vários ataques personalizados (ex: 1d20+5, 2d20+8).
+                        Configure PV, Defesa e vários ataques personalizados (ex: 1d20+5, 2d6+3).
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -2283,7 +2397,7 @@ export function App() {
                             ...prev,
                             {
                               nome: `Ataque ${prev.length + 1}`,
-                              formulaAcerto: '1d20+3',
+                              formulaAcerto: ehSistemaD20 ? '1d20+3' : '2d6+2',
                               dano: '1d6+2',
                             },
                           ])
@@ -2907,7 +3021,12 @@ export function App() {
           const dados = extrairDadosFicha(pRaw);
           const peInspAtual = Number(pRaw.recursoAtual ?? fichaInspecionada.peAtual ?? 0);
           const peInspMax = Number(pRaw.recursoMax ?? fichaInspecionada.peMax ?? 0);
-          const entradasAtributos = Object.entries(dados.atributos);
+          const entradasAtributos = ehSistemaD20
+            ? Object.entries(dados.atributos)
+            : Object.entries(dados.atributos2d6 || {}).map(([k, v]) => [
+                LABELS_ATRIBUTOS_2D6[k as ChaveAtributo2D6] || k,
+                v,
+              ]);
           const entradasPericias = Object.entries(dados.pericias);
 
           return (
@@ -2927,7 +3046,7 @@ export function App() {
                     <h2 className="text-xl font-black text-white">{fichaInspecionada.nome}</h2>
                     <p className="text-xs text-zinc-400">
                       Criador / Jogador: <strong className="text-zinc-200">{dados.jogadorNome}</strong>
-                      {dados.classeOuArquetipo ? ` • Classe: ${dados.classeOuArquetipo}` : ''}
+                      {dados.classeOuArquetipo ? ` • Classe/Ocupação: ${dados.classeOuArquetipo}` : ''}
                       {dados.trilha ? ` • Trilha: ${dados.trilha}` : ''}
                       {dados.nivel ? ` • Nível: ${dados.nivel}` : ''}
                     </p>
@@ -2983,7 +3102,7 @@ export function App() {
 
                   <div>
                     <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">ATRIBUTOS</h4>
-                    <div className="grid grid-cols-5 gap-2 text-center">
+                    <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
                       {entradasAtributos.map(([k, v]) => (
                         <div key={k} className="rounded-xl border border-zinc-800 bg-zinc-900 p-2">
                           <span className="block text-[10px] font-bold uppercase text-zinc-400">
@@ -3015,6 +3134,15 @@ export function App() {
                       </div>
                     )}
                   </div>
+
+                  {dados.magias2d6 && (
+                    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                      <h4 className="mb-1 text-[11px] font-black uppercase text-purple-400">
+                        MAGIAS & RITUAIS
+                      </h4>
+                      <p className="whitespace-pre-wrap text-xs text-zinc-200">{dados.magias2d6}</p>
+                    </div>
+                  )}
 
                   {(dados.proficiencias || dados.passiva || dados.habilidades || dados.poderes) && (
                     <div className="grid gap-3 sm:grid-cols-2">
