@@ -32,6 +32,30 @@ interface AtributosFicha2D6 {
   Vontade: number;
 }
 
+interface RegrasCampanha {
+  ativo: boolean;
+  totalPontosAtributos: number;
+  maxPorAtributo: number;
+  totalPontosPericias: number;
+  maxPorPericia: number;
+}
+
+const REGRAS_PADRAO_D20: RegrasCampanha = {
+  ativo: true,
+  totalPontosAtributos: 4,
+  maxPorAtributo: 4,
+  totalPontosPericias: 27,
+  maxPorPericia: 5,
+};
+
+const REGRAS_PADRAO_2D6: RegrasCampanha = {
+  ativo: true,
+  totalPontosAtributos: 4,
+  maxPorAtributo: 3,
+  totalPontosPericias: 12,
+  maxPorPericia: 3,
+};
+
 const LABELS_ATRIBUTOS_2D6: Record<ChaveAtributo2D6, string> = {
   Corpo: 'Corpo',
   Intelecto: 'Intelecto',
@@ -188,6 +212,7 @@ interface ItemMural {
 }
 
 interface DadosFichaCompleta {
+  fotoUrl?: string;
   jogadorNome: string;
   classeOuArquetipo: string;
   trilha?: string;
@@ -208,6 +233,88 @@ interface DadosFichaCompleta {
   anotacoes: string;
   ataquesNpc?: AtaqueNpc[];
   defesaNpc?: number;
+}
+
+function calcularPontosAtributosUsados(
+  ehSistemaD20: boolean,
+  atributos: AtributosFichaD20,
+  atributos2d6?: AtributosFicha2D6
+): number {
+  if (ehSistemaD20) {
+    // Em D20 cada atributo começa em 1; pontos distribuídos = soma de (valor - 1)
+    return (
+      (Number(atributos.FOR) - 1) +
+      (Number(atributos.VIG) - 1) +
+      (Number(atributos.AGI) - 1) +
+      (Number(atributos.INT) - 1) +
+      (Number(atributos.DOM) - 1)
+    );
+  }
+  const a2 = atributos2d6 || { Corpo: 0, Intelecto: 0, Instinto: 0, Presenca: 0, Vontade: 0 };
+  return (
+    Number(a2.Corpo) +
+    Number(a2.Intelecto) +
+    Number(a2.Instinto) +
+    Number(a2.Presenca) +
+    Number(a2.Vontade)
+  );
+}
+
+function calcularPontosPericiasUsados(
+  ehSistemaD20: boolean,
+  pericias: Record<string, number>
+): number {
+  if (ehSistemaD20) {
+    let soma = 0;
+    for (const grupo of GRUPOS_PERICIAS_D20) {
+      for (const nome of grupo.itens) {
+        soma += Math.max(0, Number(pericias[nome] ?? 0));
+      }
+    }
+    return soma;
+  }
+  let soma = 0;
+  for (const nome of PERICIAS_2D6) {
+    soma += Math.max(0, Number(pericias[nome] ?? 0));
+  }
+  return soma;
+}
+
+function redimensionarImagemParaBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxTamanho = 240;
+        let width = img.width;
+        let height = img.height;
+        if (width > height) {
+          if (width > maxTamanho) {
+            height = Math.round((height * maxTamanho) / width);
+            width = maxTamanho;
+          }
+        } else if (height > maxTamanho) {
+          width = Math.round((width * maxTamanho) / height);
+          height = maxTamanho;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.onerror = () => reject(new Error('Não foi possível processar a imagem.'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Erro ao ler arquivo.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 function normalizarRolagem(raw: Record<string, unknown>): RolagemDTO {
@@ -283,6 +390,7 @@ function extrairDadosFicha(p: PersonagemDTO & Record<string, unknown>): DadosFic
     : [];
 
   return {
+    fotoUrl: extras.fotoUrl ? String(extras.fotoUrl) : '',
     jogadorNome: String(p.donoNome ?? p.jogadorNome ?? extras.jogadorNome ?? 'Jogador'),
     classeOuArquetipo: String(extras.classeOuArquetipo ?? p.classeOuArquetipo ?? ''),
     trilha: extras.trilha ? String(extras.trilha) : '',
@@ -353,6 +461,18 @@ function salvarListaCampanhasUsuario(login: string, lista: CampanhaDTO[]) {
   localStorage.setItem(`wdp_campanhas_salvas_${login.toLowerCase()}`, JSON.stringify(lista));
 }
 
+function carregarRegrasLocal(campanhaId: number, ehSistemaD20: boolean): RegrasCampanha {
+  try {
+    const raw = localStorage.getItem(`wdp_regras_mesa_${campanhaId}`);
+    if (raw) {
+      return JSON.parse(raw) as RegrasCampanha;
+    }
+  } catch {
+    // ignora
+  }
+  return ehSistemaD20 ? { ...REGRAS_PADRAO_D20 } : { ...REGRAS_PADRAO_2D6 };
+}
+
 export function App() {
   // Autenticação e Perfil
   const [usuario, setUsuario] = useState<UsuarioDTO | null>(() => {
@@ -393,6 +513,16 @@ export function App() {
   const [codigoEntrada, setCodigoEntrada] = useState('');
   const [erroCampanha, setErroCampanha] = useState('');
 
+  // Regras e Limites de Criação definidos pelo Mestre (sincronizado via ficha especial __CONFIG_REGRAS__)
+  const [regrasMesa, setRegrasMesa] = useState<RegrasCampanha>(() =>
+    campanha
+      ? carregarRegrasLocal(campanha.id, campanha.sistemaBase !== 'SOMA_2D6')
+      : { ...REGRAS_PADRAO_D20 }
+  );
+  const [regrasRecordId, setRegrasRecordId] = useState<number | undefined>(undefined);
+  const [salvandoRegras, setSalvandoRegras] = useState(false);
+  const [feedbackRegras, setFeedbackRegras] = useState('');
+
   // Estado sincronizado da Mesa
   const [personagens, setPersonagens] = useState<PersonagemDTO[]>([]);
   const [pistas, setPistas] = useState<ItemMural[]>([]);
@@ -416,6 +546,7 @@ export function App() {
 
   // Ficha Editável do Jogador
   const [fichaId, setFichaId] = useState<number | undefined>(undefined);
+  const [fotoPersonagemUrl, setFotoPersonagemUrl] = useState('');
   const [nomePersonagem, setNomePersonagem] = useState('');
   const [classePersonagem, setClassePersonagem] = useState('');
   const [trilhaPersonagem, setTrilhaPersonagem] = useState('');
@@ -468,6 +599,7 @@ export function App() {
 
   // Criador / Editor de Monstros & NPCs (Mestre)
   const [npcEditandoId, setNpcEditandoId] = useState<number | undefined>(undefined);
+  const [npcFotoUrl, setNpcFotoUrl] = useState('');
   const [npcNome, setNpcNome] = useState('');
   const [npcTipo, setNpcTipo] = useState<'MONSTRO' | 'NPC'>('MONSTRO');
   const [npcPvAtual, setNpcPvAtual] = useState(30);
@@ -481,7 +613,7 @@ export function App() {
   const [salvandoNpc, setSalvandoNpc] = useState(false);
   const [feedbackNpc, setFeedbackNpc] = useState('');
 
-  // Alvo Jogador selecionado por cada Monstro / NPC (mapa: idDoNpcOuIndice -> chaveDoJogador)
+  // Alvo Jogador selecionado por cada Monstro / NPC
   const [alvosPorEntidadeMestre, setAlvosPorEntidadeMestre] = useState<Record<string, string>>({});
 
   // Alvo Selecionado pelo Jogador para Atacar
@@ -546,7 +678,6 @@ export function App() {
     });
   };
 
-  // Carrega campanhas salvas do usuário (localStorage + servidor se disponível)
   useEffect(() => {
     if (!usuario) {
       setCampanhasSalvas([]);
@@ -579,7 +710,7 @@ export function App() {
         }
       })
       .catch(() => {
-        // segue com o cache local caso o backend não tenha GET /api/mesas
+        // segue com cache local
       });
   }, [usuario]);
 
@@ -593,8 +724,10 @@ export function App() {
     ultimaRolagemIdRef.current = null;
     setAlvoSelecionadoId(null);
     setAlvosPorEntidadeMestre({});
+    setRegrasRecordId(undefined);
     fecharInspecaoFicha();
     setFichaId(undefined);
+    setFotoPersonagemUrl('');
     setNomePersonagem('');
     setClassePersonagem('');
     setTrilhaPersonagem('');
@@ -621,6 +754,9 @@ export function App() {
     if (novaCampanha) {
       localStorage.setItem('wdp_campanha', JSON.stringify(novaCampanha));
       registrarCampanhaNoHistorico(novaCampanha, userAtual);
+      setRegrasMesa(
+        carregarRegrasLocal(novaCampanha.id, novaCampanha.sistemaBase !== 'SOMA_2D6')
+      );
       setPericiaAtaqueJogador(novaCampanha.sistemaBase === 'SOMA_2D6' ? 'Combate' : 'Luta');
       setAbaAtiva((userAtual?.papel ?? usuario?.papel) === 'MESTRE' ? 'JOGADORES' : 'FICHA');
     } else {
@@ -630,10 +766,47 @@ export function App() {
 
   const sincronizarEstadoMesa = async (campanhaId: number) => {
     const estado = await mesaApi.buscarEstado(campanhaId);
-    const listaPersonagens: PersonagemDTO[] = estado.personagens || [];
+    const listaBruta: (PersonagemDTO & Record<string, unknown>)[] = estado.personagens || [];
     const listaPistasBruta: Record<string, unknown>[] = estado.pistas || [];
     const listaCompBruta: Record<string, unknown>[] = estado.compendio || [];
     const listaRolagensBruta: Record<string, unknown>[] = estado.rolagens || [];
+
+    // Extrai o registro de regras da mesa caso o Mestre tenha salvo
+    const registroRegras = listaBruta.find(
+      (p) =>
+        p.nome === '__CONFIG_REGRAS__' ||
+        String(p.tipo || '').toUpperCase() === 'CONFIG_REGRAS'
+    );
+    if (registroRegras) {
+      setRegrasRecordId(registroRegras.id);
+      if (typeof registroRegras.dadosJson === 'string') {
+        try {
+          const parsed = JSON.parse(registroRegras.dadosJson) as Partial<RegrasCampanha>;
+          if (parsed && typeof parsed.totalPontosPericias === 'number') {
+            const regrasSincronizadas: RegrasCampanha = {
+              ativo: parsed.ativo ?? true,
+              totalPontosAtributos: Number(parsed.totalPontosAtributos ?? 4),
+              maxPorAtributo: Number(parsed.maxPorAtributo ?? 4),
+              totalPontosPericias: Number(parsed.totalPontosPericias ?? 27),
+              maxPorPericia: Number(parsed.maxPorPericia ?? 5),
+            };
+            setRegrasMesa(regrasSincronizadas);
+            localStorage.setItem(
+              `wdp_regras_mesa_${campanhaId}`,
+              JSON.stringify(regrasSincronizadas)
+            );
+          }
+        } catch {
+          // ignora
+        }
+      }
+    }
+
+    const listaPersonagens = listaBruta.filter(
+      (p) =>
+        p.nome !== '__CONFIG_REGRAS__' &&
+        String(p.tipo || '').toUpperCase() !== 'CONFIG_REGRAS'
+    );
 
     const listaRolagens = listaRolagensBruta
       .map(normalizarRolagem)
@@ -693,7 +866,7 @@ export function App() {
       const lista: (PersonagemDTO & Record<string, unknown>)[] = estado.personagens || [];
       const minha = lista.find((p) => {
         const tipoStr = String(p.tipo || '').toUpperCase();
-        if (tipoStr === 'MONSTRO' || tipoStr === 'NPC') return false;
+        if (tipoStr === 'MONSTRO' || tipoStr === 'NPC' || tipoStr === 'CONFIG_REGRAS') return false;
         const dados = extrairDadosFicha(p);
         return (
           dados.jogadorNome.trim().toLowerCase() === usuario.nome.trim().toLowerCase() ||
@@ -704,6 +877,7 @@ export function App() {
         fichaCarregadaRef.current = true;
         const dados = extrairDadosFicha(minha);
         setFichaId(minha.id);
+        setFotoPersonagemUrl(dados.fotoUrl || '');
         setNomePersonagem(minha.nome || '');
         setClassePersonagem(dados.classeOuArquetipo);
         setTrilhaPersonagem(dados.trilha || '');
@@ -731,6 +905,60 @@ export function App() {
       }
     });
   }, [campanha, usuario]);
+
+  // Salvar Regras de Limites & Distribuição (Mestre)
+  const handleSalvarRegrasMesa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!campanha || !usuario) return;
+    setSalvandoRegras(true);
+    setFeedbackRegras('');
+    try {
+      const regrasAtualizadas: RegrasCampanha = {
+        ativo: regrasMesa.ativo,
+        totalPontosAtributos: Math.max(0, Number(regrasMesa.totalPontosAtributos) || 0),
+        maxPorAtributo: Math.max(1, Number(regrasMesa.maxPorAtributo) || 1),
+        totalPontosPericias: Math.max(0, Number(regrasMesa.totalPontosPericias) || 0),
+        maxPorPericia: Math.max(0, Number(regrasMesa.maxPorPericia) || 0),
+      };
+
+      localStorage.setItem(
+        `wdp_regras_mesa_${campanha.id}`,
+        JSON.stringify(regrasAtualizadas)
+      );
+      setRegrasMesa(regrasAtualizadas);
+
+      const payload = {
+        id: regrasRecordId,
+        nome: '__CONFIG_REGRAS__',
+        tipo: 'CONFIG_REGRAS',
+        donoNome: usuario.nome,
+        pvAtual: 1,
+        pvMax: 1,
+        recursoNome: 'CFG',
+        recursoAtual: 0,
+        recursoMax: 0,
+        iniciativa: 0,
+        notaMestre: 'Configuração de limites de atributos e perícias da campanha',
+        dadosJson: JSON.stringify(regrasAtualizadas),
+      };
+
+      const salvo = await mesaApi.salvarPersonagem(
+        campanha.id,
+        payload as unknown as PersonagemDTO
+      );
+      if (salvo?.id) setRegrasRecordId(salvo.id);
+
+      await sincronizarEstadoMesa(campanha.id);
+      setFeedbackRegras('Regras e limites aplicados para todos os jogadores!');
+      setTimeout(() => setFeedbackRegras(''), 4000);
+    } catch (err: unknown) {
+      setFeedbackRegras(
+        err instanceof Error ? `Erro: ${err.message}` : 'Erro ao salvar regras.'
+      );
+    } finally {
+      setSalvandoRegras(false);
+    }
+  };
 
   // Handlers de Autenticação
   const handleAuthSubmit = async (e: React.FormEvent) => {
@@ -866,6 +1094,7 @@ export function App() {
       }
 
       const dadosCompletos: DadosFichaCompleta = {
+        fotoUrl: fotoPersonagemUrl.trim(),
         jogadorNome: usuario.nome,
         classeOuArquetipo: classePersonagem,
         trilha: is2d6 ? '' : trilhaPersonagem,
@@ -924,6 +1153,7 @@ export function App() {
     const npcRaw = npc as PersonagemDTO & Record<string, unknown>;
     const dados = extrairDadosFicha(npcRaw);
     setNpcEditandoId(npc.id);
+    setNpcFotoUrl(dados.fotoUrl || '');
     setNpcNome(npc.nome || '');
     setNpcTipo(
       String(npcRaw.tipo || 'MONSTRO').toUpperCase() === 'NPC' ? 'NPC' : 'MONSTRO'
@@ -949,6 +1179,7 @@ export function App() {
 
   const handleCancelarEdicaoNpc = () => {
     setNpcEditandoId(undefined);
+    setNpcFotoUrl('');
     setNpcNome('');
     setNpcTipo('MONSTRO');
     setNpcPvAtual(30);
@@ -965,7 +1196,7 @@ export function App() {
     ]);
   };
 
-  // Criar ou Atualizar Monstro / NPC com múltiplos ataques ou ações de auxílio
+  // Criar ou Atualizar Monstro / NPC
   const handleSalvarNpcOuMonstro = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!campanha || !usuario || !npcNome.trim()) return;
@@ -985,6 +1216,7 @@ export function App() {
       const pvAtualNum = npcEditandoId ? Math.min(pvMaxNum, Math.max(0, Number(npcPvAtual))) : pvMaxNum;
 
       const dadosNpc: DadosFichaCompleta = {
+        fotoUrl: npcFotoUrl.trim(),
         jogadorNome: `Mestre (${usuario.nome})`,
         classeOuArquetipo:
           npcTipo === 'MONSTRO'
@@ -1042,7 +1274,7 @@ export function App() {
     }
   };
 
-  // Ajustar PV rápido de qualquer ficha (suporta dano negativo e cura positiva)
+  // Ajustar PV rápido de qualquer ficha
   const handleAlterarPvEntidade = async (
     p: PersonagemDTO & Record<string, unknown>,
     delta: number
@@ -1067,7 +1299,7 @@ export function App() {
     }
   };
 
-  // Excluir qualquer ficha (Monstro, NPC ou Jogador) pelo Mestre
+  // Excluir qualquer ficha
   const handleExcluirEntidade = async (p: PersonagemDTO) => {
     if (!p.id) return;
     setIdsExcluidosLocal((prev) => [...prev, p.id!]);
@@ -1223,7 +1455,7 @@ export function App() {
     }
   };
 
-  // Rolar Dado Personalizado (coluna direita)
+  // Rolar Dado Personalizado
   const rolarDadoPersonalizado = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!campanha || !usuario) return;
@@ -1265,7 +1497,6 @@ export function App() {
   };
 
   // ==================== TEMAS VISUAIS POR PAPEL ====================
-  // MESTRE: Dourado & Azul Royal | JOGADOR: Preto Obsidiana & Dourado
   const ehMestre = usuario?.papel === 'MESTRE';
 
   const tema = ehMestre
@@ -1312,7 +1543,6 @@ export function App() {
         bordaDestaque: 'border-amber-500/50',
       };
 
-  // Ornamentos nos 4 cantos da tela conforme o papel
   const OrnamentosCantos = () => (
     <>
       <div
@@ -1657,7 +1887,7 @@ export function App() {
     );
   }
 
-  // ==================== TELA 2: LOBBY & ABA DE CAMPANHAS SALVAS ====================
+  // ==================== TELA 2: LOBBY & CAMPANHAS SALVAS ====================
   if (!campanha) {
     return (
       <div className={`${tema.fundoPagina} p-6`}>
@@ -1703,7 +1933,6 @@ export function App() {
           </div>
         </header>
 
-        {/* LISTA DE CAMPANHAS SALVAS (ACESSO COM 1 CLIQUE SEM PRECISAR DE CÓDIGO) */}
         <section className={`mx-auto mb-8 max-w-5xl rounded-2xl border p-6 ${tema.cardBg}`}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1767,7 +1996,6 @@ export function App() {
           )}
         </section>
 
-        {/* ENTRAR COM NOVO CÓDIGO OU CRIAR NOVA CAMPANHA */}
         <div className="mx-auto grid max-w-5xl gap-6 md:grid-cols-2">
           <form onSubmit={handleEntrarCampanha} className={`rounded-2xl border p-6 ${tema.cardBg}`}>
             <h2 className="mb-2 text-lg font-bold text-white">Entrar com Novo Código</h2>
@@ -1854,6 +2082,14 @@ export function App() {
 
   const alvoSelecionado = fichasNpcsEMonstros.find((m) => m.id === alvoSelecionadoId) || null;
   const ehSistemaD20 = campanha.sistemaBase !== 'SOMA_2D6';
+
+  // Cálculos ao vivo de pontos distribuídos do jogador atual
+  const pontosAtributosUsados = calcularPontosAtributosUsados(
+    ehSistemaD20,
+    atributos,
+    atributos2d6
+  );
+  const pontosPericiasUsados = calcularPontosPericiasUsados(ehSistemaD20, pericias);
 
   // ==================== TELA 3: MESA ATIVA (WHITE DARK PLACE) ====================
   return (
@@ -2258,33 +2494,178 @@ export function App() {
                 </button>
               </div>
 
-              {/* IDENTIFICAÇÃO DO PERSONAGEM */}
-              {ehSistemaD20 ? (
-                <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+              {/* BARRA DE PONTOS DE DISTRIBUIÇÃO & LIMITES DO MESTRE */}
+              {regrasMesa.ativo && (
+                <div className="grid gap-3 rounded-2xl border border-amber-500/40 bg-amber-950/15 p-3.5 sm:grid-cols-2">
+                  <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-black/60 px-3 py-2">
+                    <div>
+                      <span className="block text-[10px] font-black uppercase text-amber-400">
+                        Pontos de Atributos
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        Máx. por atributo: {regrasMesa.maxPorAtributo}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span
+                        className={`font-mono text-sm font-black ${
+                          pontosAtributosUsados === regrasMesa.totalPontosAtributos
+                            ? 'text-emerald-400'
+                            : pontosAtributosUsados > regrasMesa.totalPontosAtributos
+                            ? 'text-red-400'
+                            : 'text-amber-300'
+                        }`}
+                      >
+                        {pontosAtributosUsados} / {regrasMesa.totalPontosAtributos}
+                      </span>
+                      <span className="block text-[10px] text-zinc-400">
+                        {regrasMesa.totalPontosAtributos - pontosAtributosUsados >= 0
+                          ? `Restam ${regrasMesa.totalPontosAtributos - pontosAtributosUsados}`
+                          : `Excedeu ${pontosAtributosUsados - regrasMesa.totalPontosAtributos}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-black/60 px-3 py-2">
+                    <div>
+                      <span className="block text-[10px] font-black uppercase text-amber-400">
+                        Pontos de Perícias
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        Máx. por perícia: +{regrasMesa.maxPorPericia}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span
+                        className={`font-mono text-sm font-black ${
+                          pontosPericiasUsados === regrasMesa.totalPontosPericias
+                            ? 'text-emerald-400'
+                            : pontosPericiasUsados > regrasMesa.totalPontosPericias
+                            ? 'text-red-400'
+                            : 'text-amber-300'
+                        }`}
+                      >
+                        {pontosPericiasUsados} / {regrasMesa.totalPontosPericias}
+                      </span>
+                      <span className="block text-[10px] text-zinc-400">
+                        {regrasMesa.totalPontosPericias - pontosPericiasUsados >= 0
+                          ? `Restam ${regrasMesa.totalPontosPericias - pontosPericiasUsados}`
+                          : `Excedeu ${pontosPericiasUsados - regrasMesa.totalPontosPericias}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* FOTO / RETRATO DO PERSONAGEM + IDENTIFICAÇÃO */}
+              <div className={`flex flex-col gap-4 rounded-2xl border p-4 sm:flex-row sm:items-center ${tema.subCardBg}`}>
+                <div className="flex flex-col items-center gap-2">
+                  <img
+                    src={
+                      fotoPersonagemUrl ||
+                      `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                        nomePersonagem || usuario.nome
+                      )}&background=18181b&color=fbbf24&size=160`
+                    }
+                    alt="Foto do Personagem"
+                    className="h-24 w-24 rounded-2xl border-2 border-amber-500/60 object-cover shadow-lg"
+                  />
+                  <label className={`cursor-pointer rounded-lg px-2.5 py-1 text-[10px] font-bold uppercase ${tema.btnSecundario}`}>
+                    Enviar Foto
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const base64 = await redimensionarImagemParaBase64(file);
+                          setFotoPersonagemUrl(base64);
+                        } catch {
+                          // ignora
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <div className="flex-1 space-y-2.5">
                   <div>
                     <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
-                      Nomes
+                      URL da Foto do Personagem (ou envie o arquivo ao lado)
                     </label>
                     <input
                       type="text"
-                      placeholder="Nome do Personagem"
-                      value={nomePersonagem}
-                      onChange={(e) => setNomePersonagem(e.target.value)}
-                      className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
+                      placeholder="https://... (cole o link da imagem do personagem)"
+                      value={fotoPersonagemUrl}
+                      onChange={(e) => setFotoPersonagemUrl(e.target.value)}
+                      className={`w-full rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                     />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
-                      Classe
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Ex: Combatente / Ocultista"
-                      value={classePersonagem}
-                      onChange={(e) => setClassePersonagem(e.target.value)}
-                      className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
-                    />
-                  </div>
+
+                  {ehSistemaD20 ? (
+                    <div className="grid gap-2.5 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
+                          Nome
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nome do Personagem"
+                          value={nomePersonagem}
+                          onChange={(e) => setNomePersonagem(e.target.value)}
+                          className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
+                          Classe
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Ex: Combatente / Ocultista"
+                          value={classePersonagem}
+                          onChange={(e) => setClassePersonagem(e.target.value)}
+                          className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
+                          Nível
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Ex: Nível 10 / 50%"
+                          value={nivelPersonagem}
+                          onChange={(e) => setNivelPersonagem(e.target.value)}
+                          className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        placeholder="Nome do Investigador / Personagem"
+                        value={nomePersonagem}
+                        onChange={(e) => setNomePersonagem(e.target.value)}
+                        className={`rounded-xl border px-3.5 py-2 text-sm ${tema.inputBg}`}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Ocupação / Arquétipo / Origem"
+                        value={classePersonagem}
+                        onChange={(e) => setClassePersonagem(e.target.value)}
+                        className={`rounded-xl border px-3.5 py-2 text-sm ${tema.inputBg}`}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {ehSistemaD20 && (
+                <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
                       Trilha
@@ -2321,35 +2702,6 @@ export function App() {
                       className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
                     />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
-                      Nível
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Ex: Nível 5 / 25%"
-                      value={nivelPersonagem}
-                      onChange={(e) => setNivelPersonagem(e.target.value)}
-                      className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <input
-                    type="text"
-                    placeholder="Nome do Investigador / Personagem"
-                    value={nomePersonagem}
-                    onChange={(e) => setNomePersonagem(e.target.value)}
-                    className={`rounded-xl border px-3.5 py-2.5 text-sm ${tema.inputBg}`}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Ocupação / Arquétipo / Origem"
-                    value={classePersonagem}
-                    onChange={(e) => setClassePersonagem(e.target.value)}
-                    className={`rounded-xl border px-3.5 py-2.5 text-sm ${tema.inputBg}`}
-                  />
                 </div>
               )}
 
@@ -2411,11 +2763,11 @@ export function App() {
                 </div>
               </div>
 
-              {/* ATRIBUTOS: D20 vs 2D6 (A ÚLTIMA EVIDÊNCIA) */}
+              {/* ATRIBUTOS: D20 vs 2D6 */}
               {ehSistemaD20 ? (
                 <div>
                   <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">
-                    ATRIBUTOS (clique em Rolar para jogar os dados do atributo)
+                    ATRIBUTOS (base 1 • máximo {regrasMesa.maxPorAtributo} definido pelo Mestre)
                   </h3>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                     {(['FOR', 'VIG', 'AGI', 'INT', 'DOM'] as ChaveAtributoD20[]).map((attr) => (
@@ -2426,10 +2778,16 @@ export function App() {
                         <span className="text-xs font-black uppercase text-amber-300">{attr}</span>
                         <input
                           type="number"
+                          min={0}
+                          max={regrasMesa.ativo ? regrasMesa.maxPorAtributo : 20}
                           value={atributos[attr]}
-                          onChange={(e) =>
-                            setAtributos((prev) => ({ ...prev, [attr]: Number(e.target.value) }))
-                          }
+                          onChange={(e) => {
+                            let val = Number(e.target.value);
+                            if (regrasMesa.ativo) {
+                              val = Math.min(regrasMesa.maxPorAtributo, Math.max(0, val));
+                            }
+                            setAtributos((prev) => ({ ...prev, [attr]: val }));
+                          }}
                           className="my-1.5 w-16 rounded-lg border border-zinc-800 bg-zinc-900 py-1 text-center text-lg font-black text-white"
                         />
                         <button
@@ -2446,7 +2804,7 @@ export function App() {
               ) : (
                 <div>
                   <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">
-                    ATRIBUTOS — A ÚLTIMA EVIDÊNCIA (rola 2d6 + valor do atributo)
+                    ATRIBUTOS — A ÚLTIMA EVIDÊNCIA (máximo {regrasMesa.maxPorAtributo} definido pelo Mestre)
                   </h3>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                     {(
@@ -2461,13 +2819,19 @@ export function App() {
                         </span>
                         <input
                           type="number"
+                          min={-2}
+                          max={regrasMesa.ativo ? regrasMesa.maxPorAtributo : 10}
                           value={atributos2d6[attr]}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            let val = Number(e.target.value);
+                            if (regrasMesa.ativo) {
+                              val = Math.min(regrasMesa.maxPorAtributo, val);
+                            }
                             setAtributos2d6((prev) => ({
                               ...prev,
-                              [attr]: Number(e.target.value),
-                            }))
-                          }
+                              [attr]: val,
+                            }));
+                          }}
                           className="my-1.5 w-16 rounded-lg border border-zinc-800 bg-zinc-900 py-1 text-center text-lg font-black text-white"
                         />
                         <button
@@ -2494,7 +2858,7 @@ export function App() {
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                      Perícias por Atributo (rola d20 do atributo + bônus)
+                      Perícias por Atributo (máx. +{regrasMesa.maxPorPericia} por perícia)
                     </h3>
                     <input
                       type="text"
@@ -2544,13 +2908,19 @@ export function App() {
                                 <div className="flex shrink-0 items-center gap-1">
                                   <input
                                     type="number"
+                                    min={0}
+                                    max={regrasMesa.ativo ? regrasMesa.maxPorPericia : 50}
                                     value={valor}
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      let val = Number(e.target.value);
+                                      if (regrasMesa.ativo) {
+                                        val = Math.min(regrasMesa.maxPorPericia, Math.max(0, val));
+                                      }
                                       setPericias((prev) => ({
                                         ...prev,
-                                        [nomePericia]: Number(e.target.value),
-                                      }))
-                                    }
+                                        [nomePericia]: val,
+                                      }));
+                                    }}
                                     className="w-12 rounded border border-zinc-800 bg-zinc-950 px-1 py-1 text-center text-xs font-bold text-white"
                                   />
                                   <button
@@ -2579,7 +2949,7 @@ export function App() {
                 <div className="space-y-4">
                   <div>
                     <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">
-                      Perícias — A Última Evidência (rola 2d6 + bônus)
+                      Perícias — A Última Evidência (máx. +{regrasMesa.maxPorPericia} por perícia)
                     </h3>
                     <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
                       {PERICIAS_2D6.map((nomePericia) => {
@@ -2593,13 +2963,19 @@ export function App() {
                             <div className="flex items-center gap-1.5">
                               <input
                                 type="number"
+                                min={0}
+                                max={regrasMesa.ativo ? regrasMesa.maxPorPericia : 20}
                                 value={valor}
-                                onChange={(e) =>
+                                onChange={(e) => {
+                                  let val = Number(e.target.value);
+                                  if (regrasMesa.ativo) {
+                                    val = Math.min(regrasMesa.maxPorPericia, Math.max(0, val));
+                                  }
                                   setPericias((prev) => ({
                                     ...prev,
-                                    [nomePericia]: Number(e.target.value),
-                                  }))
-                                }
+                                    [nomePericia]: val,
+                                  }));
+                                }}
                                 className="w-14 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 text-center text-xs font-bold"
                               />
                               <button
@@ -2763,9 +3139,133 @@ export function App() {
             </div>
           )}
 
-          {/* ABA 2: PAINEL DE JOGADORES + CRIADOR/EDITOR DE MONSTROS & NPCs */}
+          {/* ABA 2: PAINEL DO MESTRE (REGRAS + MONSTROS/NPCs + FICHAS) */}
           {abaAtiva === 'JOGADORES' && (
             <div className="space-y-6">
+              {/* CONTROLE DE LIMITES E PONTOS DO MESTRE */}
+              {ehMestre && (
+                <form
+                  onSubmit={handleSalvarRegrasMesa}
+                  className={`space-y-3 rounded-2xl border p-5 ${tema.cardBg}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-black uppercase tracking-wide text-amber-400">
+                        Regras de Distribuição & Limites da Mesa
+                      </h2>
+                      <p className="text-xs text-blue-200/80">
+                        Defina quantos pontos os jogadores recebem para distribuir e o teto máximo por nível (ex.: Nível 10 = máx. +5 nas perícias, 27 pts para distribuir, 4 pts em atributos).
+                      </p>
+                    </div>
+                    {feedbackRegras && (
+                      <span
+                        className={`text-xs font-semibold ${
+                          feedbackRegras.startsWith('Erro') ? 'text-red-400' : 'text-emerald-400'
+                        }`}
+                      >
+                        {feedbackRegras}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className={`rounded-xl border p-2.5 ${tema.subCardBg}`}>
+                      <label className="block text-[10px] font-bold uppercase text-amber-300">
+                        Pts Atributos (Distribuir)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={regrasMesa.totalPontosAtributos}
+                        onChange={(e) =>
+                          setRegrasMesa((prev) => ({
+                            ...prev,
+                            totalPontosAtributos: Number(e.target.value),
+                          }))
+                        }
+                        className="mt-1 w-full bg-transparent text-base font-black text-white focus:outline-none"
+                      />
+                    </div>
+
+                    <div className={`rounded-xl border p-2.5 ${tema.subCardBg}`}>
+                      <label className="block text-[10px] font-bold uppercase text-amber-300">
+                        Máx. por Atributo
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={regrasMesa.maxPorAtributo}
+                        onChange={(e) =>
+                          setRegrasMesa((prev) => ({
+                            ...prev,
+                            maxPorAtributo: Number(e.target.value),
+                          }))
+                        }
+                        className="mt-1 w-full bg-transparent text-base font-black text-white focus:outline-none"
+                      />
+                    </div>
+
+                    <div className={`rounded-xl border p-2.5 ${tema.subCardBg}`}>
+                      <label className="block text-[10px] font-bold uppercase text-emerald-300">
+                        Pts Perícias (Distribuir)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={regrasMesa.totalPontosPericias}
+                        onChange={(e) =>
+                          setRegrasMesa((prev) => ({
+                            ...prev,
+                            totalPontosPericias: Number(e.target.value),
+                          }))
+                        }
+                        className="mt-1 w-full bg-transparent text-base font-black text-white focus:outline-none"
+                      />
+                    </div>
+
+                    <div className={`rounded-xl border p-2.5 ${tema.subCardBg}`}>
+                      <label className="block text-[10px] font-bold uppercase text-emerald-300">
+                        Máx. por Perícia (Nível)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={regrasMesa.maxPorPericia}
+                        onChange={(e) =>
+                          setRegrasMesa((prev) => ({
+                            ...prev,
+                            maxPorPericia: Number(e.target.value),
+                          }))
+                        }
+                        className="mt-1 w-full bg-transparent text-base font-black text-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-amber-100">
+                      <input
+                        type="checkbox"
+                        checked={regrasMesa.ativo}
+                        onChange={(e) =>
+                          setRegrasMesa((prev) => ({ ...prev, ativo: e.target.checked }))
+                        }
+                        className="h-4 w-4 accent-amber-500"
+                      />
+                      Aplicar limite rígido nos campos da ficha dos jogadores
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={salvandoRegras}
+                      className={`rounded-xl px-4 py-2 text-xs uppercase disabled:opacity-50 ${tema.btnPrimario}`}
+                    >
+                      {salvandoRegras ? 'Salvando...' : 'Salvar Regras da Mesa'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* CRIADOR / EDITOR DE MONSTROS & NPCs COM FOTO */}
               {ehMestre && (
                 <form
                   onSubmit={handleSalvarNpcOuMonstro}
@@ -2780,8 +3280,8 @@ export function App() {
                       </h2>
                       <p className="text-xs text-blue-200/80">
                         {npcTipo === 'NPC'
-                          ? 'Configure perícias de auxílio (ex: Medicina, Apoio) e dados de cura para ajudar os jogadores.'
-                          : 'Configure PV, Defesa e vários ataques para enfrentar os jogadores.'}
+                          ? 'Adicione retrato, perícias de auxílio (ex: Medicina, Apoio) e dados de cura para ajudar os jogadores.'
+                          : 'Adicione retrato, PV, Defesa e vários ataques para enfrentar os jogadores.'}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -2806,27 +3306,70 @@ export function App() {
                     </div>
                   </div>
 
-                  <div className="grid gap-2.5 sm:grid-cols-3">
-                    <input
-                      type="text"
-                      placeholder={
-                        npcTipo === 'NPC'
-                          ? 'Nome do NPC (ex: Dra. Helena - Médica)'
-                          : 'Nome do Monstro (ex: Aberração de Carne)'
-                      }
-                      value={npcNome}
-                      onChange={(e) => setNpcNome(e.target.value)}
-                      className={`rounded-xl border px-3 py-2 text-xs sm:col-span-2 ${tema.inputBg}`}
-                      required
-                    />
-                    <select
-                      value={npcTipo}
-                      onChange={(e) => setNpcTipo(e.target.value as 'MONSTRO' | 'NPC')}
-                      className={`rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
-                    >
-                      <option value="MONSTRO">Monstro / Ameaça</option>
-                      <option value="NPC">NPC / Aliado (Auxílio & Cura)</option>
-                    </select>
+                  {/* FOTO DO MONSTRO / NPC + NOME + TIPO */}
+                  <div className={`flex flex-col gap-3 rounded-xl border p-3 sm:flex-row sm:items-center ${tema.subCardBg}`}>
+                    <div className="flex flex-col items-center gap-1.5">
+                      <img
+                        src={
+                          npcFotoUrl ||
+                          `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                            npcNome || (npcTipo === 'NPC' ? 'NPC' : 'Monstro')
+                          )}&background=0f172a&color=fbbf24&size=128`
+                        }
+                        alt="Retrato Monstro/NPC"
+                        className="h-16 w-16 rounded-xl border border-amber-400/50 object-cover"
+                      />
+                      <label className={`cursor-pointer rounded px-2 py-0.5 text-[10px] font-bold uppercase ${tema.btnSecundario}`}>
+                        Foto
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              const base64 = await redimensionarImagemParaBase64(file);
+                              setNpcFotoUrl(base64);
+                            } catch {
+                              // ignora
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex-1 space-y-2">
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <input
+                          type="text"
+                          placeholder={
+                            npcTipo === 'NPC'
+                              ? 'Nome do NPC (ex: Dra. Helena)'
+                              : 'Nome do Monstro (ex: Aberração)'
+                          }
+                          value={npcNome}
+                          onChange={(e) => setNpcNome(e.target.value)}
+                          className={`rounded-xl border px-3 py-2 text-xs sm:col-span-2 ${tema.inputBg}`}
+                          required
+                        />
+                        <select
+                          value={npcTipo}
+                          onChange={(e) => setNpcTipo(e.target.value as 'MONSTRO' | 'NPC')}
+                          className={`rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
+                        >
+                          <option value="MONSTRO">Monstro / Ameaça</option>
+                          <option value="NPC">NPC / Aliado (Auxílio & Cura)</option>
+                        </select>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="URL da foto do Monstro / NPC (ou clique em Foto ao lado)"
+                        value={npcFotoUrl}
+                        onChange={(e) => setNpcFotoUrl(e.target.value)}
+                        className={`w-full rounded-xl border px-3 py-1.5 text-xs ${tema.inputBg}`}
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -2989,7 +3532,7 @@ export function App() {
                 </form>
               )}
 
-              {/* LISTA DE MONSTROS & NPCs EM CENA */}
+              {/* LISTA DE MONSTROS & NPCs EM CENA COM FOTO */}
               {fichasNpcsEMonstros.length > 0 && (
                 <div className="space-y-3">
                   <h3 className="text-sm font-black uppercase tracking-wider text-amber-400">
@@ -3018,28 +3561,40 @@ export function App() {
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`rounded px-2 py-0.5 text-[10px] font-black uppercase ${
-                                    ehNpcAliado
-                                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/50'
-                                      : 'bg-red-950 text-red-400 border border-red-800/50'
-                                  }`}
-                                >
-                                  {ehNpcAliado ? 'NPC ALIADO' : 'MONSTRO'}
-                                </span>
-                                {dadosNpc.defesaNpc !== undefined && (
-                                  <span className="rounded bg-black/60 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                                    Defesa {dadosNpc.defesaNpc}
+                            <div className="flex items-center gap-3">
+                              <img
+                                src={
+                                  dadosNpc.fotoUrl ||
+                                  `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                    npc.nome
+                                  )}&background=${ehNpcAliado ? '064e3b' : '450a0a'}&color=fbbf24`
+                                }
+                                alt={npc.nome}
+                                className="h-14 w-14 shrink-0 rounded-xl border border-amber-500/40 object-cover"
+                              />
+                              <div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`rounded px-2 py-0.5 text-[10px] font-black uppercase ${
+                                      ehNpcAliado
+                                        ? 'border border-emerald-700/50 bg-emerald-950 text-emerald-300'
+                                        : 'border border-red-800/50 bg-red-950 text-red-400'
+                                    }`}
+                                  >
+                                    {ehNpcAliado ? 'NPC ALIADO' : 'MONSTRO'}
                                   </span>
-                                )}
+                                  {dadosNpc.defesaNpc !== undefined && (
+                                    <span className="rounded bg-black/60 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                                      Defesa {dadosNpc.defesaNpc}
+                                    </span>
+                                  )}
+                                </div>
+                                <h4 className="mt-1 text-base font-bold text-white">{npc.nome}</h4>
                               </div>
-                              <h4 className="mt-1 text-base font-bold text-white">{npc.nome}</h4>
                             </div>
 
                             {ehMestre ? (
-                              <div className="flex gap-1">
+                              <div className="flex flex-col gap-1 sm:flex-row">
                                 <button
                                   type="button"
                                   onClick={() => abrirInspecaoFicha(npc)}
@@ -3079,7 +3634,7 @@ export function App() {
                             )}
                           </div>
 
-                          {/* SELETOR DE JOGADOR ALVO (PARA MONSTRO ATACAR OU NPC AUXILIAR) */}
+                          {/* SELETOR DE JOGADOR ALVO */}
                           {ehMestre && (
                             <div
                               className={`mt-2.5 rounded-xl border p-2.5 ${
@@ -3240,13 +3795,6 @@ export function App() {
                                               ? 'bg-sky-600 hover:bg-sky-500'
                                               : 'bg-red-600 hover:bg-red-700'
                                           }`}
-                                          title={
-                                            jogadorAlvo
-                                              ? ehNpcAliado
-                                                ? `Rola e restaura PV de ${jogadorAlvo.nome}`
-                                                : `Rola e desconta PV de ${jogadorAlvo.nome}`
-                                              : 'Selecione um jogador acima para aplicar no PV'
-                                          }
                                         >
                                           {ehNpcAliado ? 'Curar PV' : 'Dano'}
                                         </button>
@@ -3264,7 +3812,7 @@ export function App() {
                 </div>
               )}
 
-              {/* LISTA DE FICHAS DOS JOGADORES */}
+              {/* LISTA DE FICHAS DOS JOGADORES COM FOTO + AUDITORIA DE LIMITES */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-bold text-white">
@@ -3287,6 +3835,18 @@ export function App() {
                       const peCardAtual = Number(pRaw.recursoAtual ?? p.peAtual ?? 0);
                       const peCardMax = Number(pRaw.recursoMax ?? p.peMax ?? 0);
 
+                      const atrUsados = calcularPontosAtributosUsados(
+                        ehSistemaD20,
+                        dadosCard.atributos,
+                        dadosCard.atributos2d6
+                      );
+                      const perUsadas = calcularPontosPericiasUsados(
+                        ehSistemaD20,
+                        dadosCard.pericias
+                      );
+                      const atrOk = atrUsados === regrasMesa.totalPontosAtributos;
+                      const perOk = perUsadas === regrasMesa.totalPontosPericias;
+
                       return (
                         <div
                           key={p.id || index}
@@ -3296,20 +3856,32 @@ export function App() {
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <h3 className="text-base font-bold text-white">{p.nome}</h3>
-                              <p className="text-xs text-zinc-300">
-                                Jogador:{' '}
-                                <strong className="text-amber-300">{dadosCard.jogadorNome}</strong>
-                                {dadosCard.classeOuArquetipo
-                                  ? ` • ${dadosCard.classeOuArquetipo}`
-                                  : ''}
-                                {dadosCard.nivel ? ` (${dadosCard.nivel})` : ''}
-                              </p>
+                            <div className="flex items-center gap-3">
+                              <img
+                                src={
+                                  dadosCard.fotoUrl ||
+                                  `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                    p.nome
+                                  )}&background=18181b&color=fbbf24`
+                                }
+                                alt={p.nome}
+                                className="h-14 w-14 shrink-0 rounded-xl border border-amber-500/40 object-cover"
+                              />
+                              <div>
+                                <h3 className="text-base font-bold text-white">{p.nome}</h3>
+                                <p className="text-xs text-zinc-300">
+                                  Jogador:{' '}
+                                  <strong className="text-amber-300">{dadosCard.jogadorNome}</strong>
+                                  {dadosCard.classeOuArquetipo
+                                    ? ` • ${dadosCard.classeOuArquetipo}`
+                                    : ''}
+                                  {dadosCard.nivel ? ` (${dadosCard.nivel})` : ''}
+                                </p>
+                              </div>
                             </div>
                             {ehMestre && (
                               <div
-                                className="flex gap-1"
+                                className="flex flex-col gap-1 sm:flex-row"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <button
@@ -3330,6 +3902,36 @@ export function App() {
                               </div>
                             )}
                           </div>
+
+                          {/* SELOS DE AUDITORIA DE DISTRIBUIÇÃO PARA O MESTRE */}
+                          {ehMestre && regrasMesa.ativo && (
+                            <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10px] font-bold">
+                              <span
+                                className={`rounded border px-2 py-0.5 ${
+                                  atrOk
+                                    ? 'border-emerald-700/60 bg-emerald-950/50 text-emerald-300'
+                                    : atrUsados > regrasMesa.totalPontosAtributos
+                                    ? 'border-red-700/60 bg-red-950/50 text-red-300'
+                                    : 'border-amber-700/60 bg-amber-950/50 text-amber-300'
+                                }`}
+                              >
+                                Atributos: {atrUsados}/{regrasMesa.totalPontosAtributos}{' '}
+                                {atrOk ? '✓' : ''}
+                              </span>
+                              <span
+                                className={`rounded border px-2 py-0.5 ${
+                                  perOk
+                                    ? 'border-emerald-700/60 bg-emerald-950/50 text-emerald-300'
+                                    : perUsadas > regrasMesa.totalPontosPericias
+                                    ? 'border-red-700/60 bg-red-950/50 text-red-300'
+                                    : 'border-amber-700/60 bg-amber-950/50 text-amber-300'
+                                }`}
+                              >
+                                Perícias: {perUsadas}/{regrasMesa.totalPontosPericias}{' '}
+                                {perOk ? '✓' : ''}
+                              </span>
+                            </div>
+                          )}
 
                           <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
                             <div className={`rounded-lg border p-2 ${tema.subCardBg}`}>
@@ -3517,7 +4119,6 @@ export function App() {
               )}
             </div>
 
-            {/* ROLADOR LIVRE DE DADOS */}
             <form
               onSubmit={rolarDadoPersonalizado}
               className={`space-y-2 rounded-xl border p-3 ${tema.subCardBg}`}
@@ -3574,7 +4175,6 @@ export function App() {
               </div>
             </form>
 
-            {/* LISTA DE ROLAGENS (MAIS RECENTE NO TOPO) */}
             <div className="max-h-[55vh] space-y-2.5 overflow-y-auto pr-1">
               {rolagens.length === 0 ? (
                 <p className="py-6 text-center text-xs text-zinc-400">
@@ -3615,6 +4215,15 @@ export function App() {
           const dados = extrairDadosFicha(pRaw);
           const peInspAtual = Number(pRaw.recursoAtual ?? fichaInspecionada.peAtual ?? 0);
           const peInspMax = Number(pRaw.recursoMax ?? fichaInspecionada.peMax ?? 0);
+          const tipoInsp = String(pRaw.tipo || 'JOGADOR').toUpperCase();
+          const ehJogadorInsp = tipoInsp !== 'MONSTRO' && tipoInsp !== 'NPC';
+
+          const atrUsadosInsp = calcularPontosAtributosUsados(
+            ehSistemaD20,
+            dados.atributos,
+            dados.atributos2d6
+          );
+          const perUsadasInsp = calcularPontosPericiasUsados(ehSistemaD20, dados.pericias);
 
           const entradasAtributos = ehSistemaD20
             ? Object.entries(dados.atributos)
@@ -3638,28 +4247,40 @@ export function App() {
                   ehMestre ? 'bg-[#071129]' : 'bg-[#0b0b0b]'
                 }`}
               >
-                <div className="mb-4 flex items-center justify-between border-b border-blue-900/70 pb-3">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
-                      Visão do Mestre — Ficha Completa ({ehSistemaD20 ? 'Sistema D20' : 'Sistema 2D6 • A Última Evidência'})
-                    </span>
-                    <h2 className="text-xl font-black text-white">{fichaInspecionada.nome}</h2>
-                    <p className="text-xs text-zinc-300">
-                      Criador / Jogador:{' '}
-                      <strong className="text-amber-300">{dados.jogadorNome}</strong>
-                      {dados.classeOuArquetipo
-                        ? ` • Classe/Ocupação: ${dados.classeOuArquetipo}`
-                        : ''}
-                      {ehSistemaD20 && dados.trilha ? ` • Trilha: ${dados.trilha}` : ''}
-                      {ehSistemaD20 && dados.nivel ? ` • Nível: ${dados.nivel}` : ''}
-                    </p>
-                    {ehSistemaD20 && (dados.genese || dados.modificacoes) && (
-                      <p className="mt-0.5 text-xs text-zinc-300">
-                        {dados.genese ? `Gênese: ${dados.genese}` : ''}
-                        {dados.genese && dados.modificacoes ? ' • ' : ''}
-                        {dados.modificacoes ? `Modificações: ${dados.modificacoes}` : ''}
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-blue-900/70 pb-3">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={
+                        dados.fotoUrl ||
+                        `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                          fichaInspecionada.nome
+                        )}&background=18181b&color=fbbf24&size=160`
+                      }
+                      alt={fichaInspecionada.nome}
+                      className="h-20 w-20 shrink-0 rounded-2xl border-2 border-amber-400/60 object-cover"
+                    />
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
+                        Visão do Mestre — Ficha Completa ({ehSistemaD20 ? 'Sistema D20' : 'Sistema 2D6'})
+                      </span>
+                      <h2 className="text-xl font-black text-white">{fichaInspecionada.nome}</h2>
+                      <p className="text-xs text-zinc-300">
+                        Criador / Jogador:{' '}
+                        <strong className="text-amber-300">{dados.jogadorNome}</strong>
+                        {dados.classeOuArquetipo
+                          ? ` • Classe/Ocupação: ${dados.classeOuArquetipo}`
+                          : ''}
+                        {ehSistemaD20 && dados.trilha ? ` • Trilha: ${dados.trilha}` : ''}
+                        {ehSistemaD20 && dados.nivel ? ` • Nível: ${dados.nivel}` : ''}
                       </p>
-                    )}
+                      {ehSistemaD20 && (dados.genese || dados.modificacoes) && (
+                        <p className="mt-0.5 text-xs text-zinc-300">
+                          {dados.genese ? `Gênese: ${dados.genese}` : ''}
+                          {dados.genese && dados.modificacoes ? ' • ' : ''}
+                          {dados.modificacoes ? `Modificações: ${dados.modificacoes}` : ''}
+                        </p>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -3680,6 +4301,40 @@ export function App() {
                     </button>
                   </div>
                 </div>
+
+                {/* RESUMO DE AUDITORIA PARA O MESTRE */}
+                {ehJogadorInsp && regrasMesa.ativo && (
+                  <div className="mb-4 grid gap-2 rounded-xl border border-amber-500/40 bg-blue-950/40 p-3 sm:grid-cols-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-amber-200">
+                        Pontos de Atributos Distribuídos:
+                      </span>
+                      <span
+                        className={`font-mono font-black ${
+                          atrUsadosInsp === regrasMesa.totalPontosAtributos
+                            ? 'text-emerald-400'
+                            : 'text-red-400'
+                        }`}
+                      >
+                        {atrUsadosInsp} / {regrasMesa.totalPontosAtributos} (Máx.{regrasMesa.maxPorAtributo})
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-amber-200">
+                        Pontos de Perícias Distribuídos:
+                      </span>
+                      <span
+                        className={`font-mono font-black ${
+                          perUsadasInsp === regrasMesa.totalPontosPericias
+                            ? 'text-emerald-400'
+                            : 'text-red-400'
+                        }`}
+                      >
+                        {perUsadasInsp} / {regrasMesa.totalPontosPericias} (Máx.+{regrasMesa.maxPorPericia})
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-4">
                   <div className="grid grid-cols-3 gap-3 text-center">
@@ -3706,14 +4361,22 @@ export function App() {
                   <div>
                     <h4 className="mb-2 text-xs font-bold uppercase text-amber-400">ATRIBUTOS</h4>
                     <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
-                      {entradasAtributos.map(([k, v]) => (
-                        <div key={k} className={`rounded-xl border p-2 ${tema.subCardBg}`}>
-                          <span className="block text-[10px] font-bold uppercase text-amber-300">
-                            {k}
-                          </span>
-                          <span className="text-base font-black text-white">{String(v)}</span>
-                        </div>
-                      ))}
+                      {entradasAtributos.map(([k, v]) => {
+                        const acimaMax = ehJogadorInsp && regrasMesa.ativo && Number(v) > regrasMesa.maxPorAtributo;
+                        return (
+                          <div
+                            key={k}
+                            className={`rounded-xl border p-2 ${
+                              acimaMax ? 'border-red-500 bg-red-950/40' : tema.subCardBg
+                            }`}
+                          >
+                            <span className="block text-[10px] font-bold uppercase text-amber-300">
+                              {k}
+                            </span>
+                            <span className="text-base font-black text-white">{String(v)}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -3723,17 +4386,23 @@ export function App() {
                       <p className="text-xs text-zinc-400">Nenhuma perícia preenchida ainda.</p>
                     ) : (
                       <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                        {entradasPericias.map(([k, v]) => (
-                          <div
-                            key={k}
-                            className={`flex justify-between rounded-lg border px-2.5 py-1 text-xs ${tema.subCardBg}`}
-                          >
-                            <span className="truncate text-zinc-200">{k}</span>
-                            <strong className="ml-2 text-amber-400">
-                              {Number(v) >= 0 ? `+${v}` : String(v)}
-                            </strong>
-                          </div>
-                        ))}
+                        {entradasPericias.map(([k, v]) => {
+                          const acimaMax =
+                            ehJogadorInsp && regrasMesa.ativo && Number(v) > regrasMesa.maxPorPericia;
+                          return (
+                            <div
+                              key={k}
+                              className={`flex justify-between rounded-lg border px-2.5 py-1 text-xs ${
+                                acimaMax ? 'border-red-500 bg-red-950/40' : tema.subCardBg
+                              }`}
+                            >
+                              <span className="truncate text-zinc-200">{k}</span>
+                              <strong className={`ml-2 ${acimaMax ? 'text-red-400' : 'text-amber-400'}`}>
+                                {Number(v) >= 0 ? `+${v}` : String(v)}
+                              </strong>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
