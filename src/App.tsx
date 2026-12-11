@@ -64,7 +64,7 @@ const GRUPOS_PERICIAS_D20: GrupoPericiasD20[] = [
   {
     atributo: 'DOM',
     titulo: 'DOMÍNIO',
-    cor: 'text-purple-400',
+    cor: 'text-amber-300',
     itens: [
       'Observar',
       'Ouvir',
@@ -89,7 +89,7 @@ const GRUPOS_PERICIAS_D20: GrupoPericiasD20[] = [
   {
     atributo: 'FOR',
     titulo: 'FORÇA',
-    cor: 'text-red-400',
+    cor: 'text-amber-400',
     itens: ['Luta', 'Atletismo', 'Agarrar', 'Desarmar'],
   },
   {
@@ -124,7 +124,7 @@ const GRUPOS_PERICIAS_D20: GrupoPericiasD20[] = [
   {
     atributo: 'AGI',
     titulo: 'AGILIDADE',
-    cor: 'text-amber-400',
+    cor: 'text-yellow-300',
     itens: [
       'Pilotagem',
       'Pontaria',
@@ -143,17 +143,20 @@ const GRUPOS_PERICIAS_D20: GrupoPericiasD20[] = [
   },
 ];
 
-function criarMapaPericiasPadrao(): Record<string, number> {
+function criarMapaPericiasD20(): Record<string, number> {
   const mapa: Record<string, number> = {};
   for (const grupo of GRUPOS_PERICIAS_D20) {
     for (const nome of grupo.itens) {
       mapa[nome] = 0;
     }
   }
-  for (const nome2d6 of PERICIAS_2D6) {
-    if (mapa[nome2d6] === undefined) {
-      mapa[nome2d6] = 0;
-    }
+  return mapa;
+}
+
+function criarMapaPericias2D6(): Record<string, number> {
+  const mapa: Record<string, number> = {};
+  for (const nome of PERICIAS_2D6) {
+    mapa[nome] = 0;
   }
   return mapa;
 }
@@ -335,6 +338,21 @@ function executarExpressaoDados(expressao: string): {
   };
 }
 
+function carregarCampanhasSalvasUsuario(login: string): CampanhaDTO[] {
+  try {
+    const raw = localStorage.getItem(`wdp_campanhas_salvas_${login.toLowerCase()}`);
+    if (!raw) return [];
+    const lista = JSON.parse(raw);
+    return Array.isArray(lista) ? lista : [];
+  } catch {
+    return [];
+  }
+}
+
+function salvarListaCampanhasUsuario(login: string, lista: CampanhaDTO[]) {
+  localStorage.setItem(`wdp_campanhas_salvas_${login.toLowerCase()}`, JSON.stringify(lista));
+}
+
 export function App() {
   // Autenticação e Perfil
   const [usuario, setUsuario] = useState<UsuarioDTO | null>(() => {
@@ -359,10 +377,16 @@ export function App() {
   const [novaSenhaRecuperada, setNovaSenhaRecuperada] = useState('');
   const [buscandoPergunta, setBuscandoPergunta] = useState(false);
 
-  // Campanha persistida no localStorage
+  // Campanha ativa + Lista de Campanhas Salvas do Usuário
   const [campanha, setCampanha] = useState<CampanhaDTO | null>(() => {
     const salva = localStorage.getItem('wdp_campanha');
     return salva ? JSON.parse(salva) : null;
+  });
+  const [campanhasSalvas, setCampanhasSalvas] = useState<CampanhaDTO[]>(() => {
+    const salvo = localStorage.getItem('grimorio_usuario');
+    if (!salvo) return [];
+    const u = JSON.parse(salvo) as UsuarioDTO;
+    return carregarCampanhasSalvasUsuario(u.login);
   });
   const [tituloNovaCampanha, setTituloNovaCampanha] = useState('');
   const [sistemaNovaCampanha, setSistemaNovaCampanha] = useState<'SOMA_2D6' | 'MAIOR_D20'>('MAIOR_D20');
@@ -379,7 +403,9 @@ export function App() {
   const corteRolagensIdRef = useRef<number>(0);
 
   // Navegação de Abas
-  const [abaAtiva, setAbaAtiva] = useState<'FICHA' | 'JOGADORES' | 'PISTAS' | 'COMPENDIO'>(() => {
+  const [abaAtiva, setAbaAtiva] = useState<
+    'FICHA' | 'JOGADORES' | 'PISTAS' | 'COMPENDIO' | 'CAMPANHAS'
+  >(() => {
     const salvo = localStorage.getItem('grimorio_usuario');
     if (salvo) {
       const u = JSON.parse(salvo) as UsuarioDTO;
@@ -404,7 +430,6 @@ export function App() {
   const [sanAtual, setSanAtual] = useState(20);
   const [sanMax, setSanMax] = useState(20);
 
-  // Atributos D20
   const [atributos, setAtributos] = useState<AtributosFichaD20>({
     FOR: 1,
     VIG: 1,
@@ -413,7 +438,6 @@ export function App() {
     DOM: 1,
   });
 
-  // Atributos 2D6 (A Última Evidência)
   const [atributos2d6, setAtributos2d6] = useState<AtributosFicha2D6>({
     Corpo: 0,
     Intelecto: 0,
@@ -422,9 +446,10 @@ export function App() {
     Vontade: 0,
   });
 
-  const [pericias, setPericias] = useState<Record<string, number>>(() =>
-    criarMapaPericiasPadrao()
-  );
+  const [pericias, setPericias] = useState<Record<string, number>>(() => ({
+    ...criarMapaPericiasD20(),
+    ...criarMapaPericias2D6(),
+  }));
   const [filtroPericia, setFiltroPericia] = useState('');
 
   const [proficiencias, setProficiencias] = useState('');
@@ -461,7 +486,7 @@ export function App() {
   const [periciaAtaqueJogador, setPericiaAtaqueJogador] = useState<string>('Luta');
   const [formulaDanoJogador, setFormulaDanoJogador] = useState<string>('1d8+2');
 
-  // Rolador Rápido Personalizado (Mestre e Jogador)
+  // Rolador Rápido Personalizado
   const [qtdDadoCustom, setQtdDadoCustom] = useState(1);
   const [facesDadoCustom, setFacesDadoCustom] = useState(20);
   const [bonusDadoCustom, setBonusDadoCustom] = useState(0);
@@ -496,16 +521,104 @@ export function App() {
   const [salvandoComp, setSalvandoComp] = useState(false);
   const [feedbackComp, setFeedbackComp] = useState('');
 
-  const selecionarCampanha = (novaCampanha: CampanhaDTO | null) => {
+  // Registra uma campanha no histórico salvo do usuário
+  const registrarCampanhaNoHistorico = (nova: CampanhaDTO, userAtual: UsuarioDTO | null = usuario) => {
+    if (!userAtual) return;
+    setCampanhasSalvas((prev) => {
+      const filtrada = prev.filter(
+        (c) => c.id !== nova.id && c.codigoConvite !== nova.codigoConvite
+      );
+      const atualizada = [nova, ...filtrada];
+      salvarListaCampanhasUsuario(userAtual.login, atualizada);
+      return atualizada;
+    });
+  };
+
+  const removerCampanhaDoHistorico = (campanhaId: number) => {
+    if (!usuario) return;
+    setCampanhasSalvas((prev) => {
+      const atualizada = prev.filter((c) => c.id !== campanhaId);
+      salvarListaCampanhasUsuario(usuario.login, atualizada);
+      return atualizada;
+    });
+  };
+
+  // Carrega campanhas salvas do usuário (localStorage + servidor se disponível)
+  useEffect(() => {
+    if (!usuario) {
+      setCampanhasSalvas([]);
+      return;
+    }
+    const locais = carregarCampanhasSalvasUsuario(usuario.login);
+    if (campanha && !locais.some((c) => c.id === campanha.id)) {
+      locais.unshift(campanha);
+      salvarListaCampanhasUsuario(usuario.login, locais);
+    }
+    setCampanhasSalvas(locais);
+
+    fetch(`${API_BASE_URL}/mesas`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((todas: CampanhaDTO[] | null) => {
+        if (!Array.isArray(todas)) return;
+        const doUsuario = todas.filter(
+          (c) =>
+            c.mestreNome?.trim().toLowerCase() === usuario.nome.trim().toLowerCase() ||
+            locais.some((l) => l.id === c.id || l.codigoConvite === c.codigoConvite)
+        );
+        if (doUsuario.length > 0) {
+          setCampanhasSalvas((prev) => {
+            const mapa = new Map<number, CampanhaDTO>();
+            [...doUsuario, ...prev].forEach((c) => mapa.set(c.id, c));
+            const mesclada = Array.from(mapa.values());
+            salvarListaCampanhasUsuario(usuario.login, mesclada);
+            return mesclada;
+          });
+        }
+      })
+      .catch(() => {
+        // segue com o cache local caso o backend não tenha GET /api/mesas
+      });
+  }, [usuario]);
+
+  const selecionarCampanha = (
+    novaCampanha: CampanhaDTO | null,
+    userAtual: UsuarioDTO | null = usuario
+  ) => {
     setCampanha(novaCampanha);
     fichaCarregadaRef.current = false;
     corteRolagensIdRef.current = 0;
     ultimaRolagemIdRef.current = null;
     setAlvoSelecionadoId(null);
     fecharInspecaoFicha();
+    setFichaId(undefined);
+    setNomePersonagem('');
+    setClassePersonagem('');
+    setTrilhaPersonagem('');
+    setGenesePersonagem('');
+    setModificacoesPersonagem('');
+    setNivelPersonagem('');
+    setPvAtual(20);
+    setPvMax(20);
+    setPeAtual(10);
+    setPeMax(10);
+    setSanAtual(20);
+    setSanMax(20);
+    setAtributos({ FOR: 1, VIG: 1, AGI: 1, INT: 1, DOM: 1 });
+    setAtributos2d6({ Corpo: 0, Intelecto: 0, Instinto: 0, Presenca: 0, Vontade: 0 });
+    setPericias({ ...criarMapaPericiasD20(), ...criarMapaPericias2D6() });
+    setProficiencias('');
+    setHabilidades('');
+    setPassiva('');
+    setPoderes('');
+    setMagias2d6('');
+    setEquipamentos([]);
+    setAnotacoes('');
+
     if (novaCampanha) {
       localStorage.setItem('wdp_campanha', JSON.stringify(novaCampanha));
+      registrarCampanhaNoHistorico(novaCampanha, userAtual);
       setPericiaAtaqueJogador(novaCampanha.sistemaBase === 'SOMA_2D6' ? 'Combate' : 'Luta');
+      setAbaAtiva((userAtual?.papel ?? usuario?.papel) === 'MESTRE' ? 'JOGADORES' : 'FICHA');
     } else {
       localStorage.removeItem('wdp_campanha');
     }
@@ -707,8 +820,8 @@ export function App() {
         sistemaBase: sistemaNovaCampanha,
         mestreNome: usuario.nome,
       });
-      selecionarCampanha(nova);
-      setAbaAtiva('JOGADORES');
+      setTituloNovaCampanha('');
+      selecionarCampanha(nova, usuario);
     } catch (err: unknown) {
       setErroCampanha(err instanceof Error ? err.message : 'Erro ao criar campanha');
     }
@@ -720,36 +833,51 @@ export function App() {
     setErroCampanha('');
     try {
       const encontrada = await mesaApi.entrarPorCodigo(codigoEntrada);
-      selecionarCampanha(encontrada);
-      setAbaAtiva(usuario?.papel === 'MESTRE' ? 'JOGADORES' : 'FICHA');
+      setCodigoEntrada('');
+      selecionarCampanha(encontrada, usuario);
     } catch (err: unknown) {
       setErroCampanha(err instanceof Error ? err.message : 'Campanha não encontrada');
     }
   };
 
-  // Salvar Ficha do Jogador
+  // Salvar Ficha do Jogador (enviando somente as perícias do sistema da campanha)
   const handleSalvarFicha = async () => {
     if (!campanha || !usuario) return;
     setSalvandoFicha(true);
     setFeedbackFicha('');
     try {
+      const is2d6 = campanha.sistemaBase === 'SOMA_2D6';
+      const periciasFiltradas: Record<string, number> = {};
+
+      if (is2d6) {
+        for (const nome of PERICIAS_2D6) {
+          periciasFiltradas[nome] = Number(pericias[nome] ?? 0);
+        }
+      } else {
+        for (const grupo of GRUPOS_PERICIAS_D20) {
+          for (const nome of grupo.itens) {
+            periciasFiltradas[nome] = Number(pericias[nome] ?? 0);
+          }
+        }
+      }
+
       const dadosCompletos: DadosFichaCompleta = {
         jogadorNome: usuario.nome,
         classeOuArquetipo: classePersonagem,
-        trilha: trilhaPersonagem,
-        genese: genesePersonagem,
-        modificacoes: modificacoesPersonagem,
-        nivel: nivelPersonagem,
+        trilha: is2d6 ? '' : trilhaPersonagem,
+        genese: is2d6 ? '' : genesePersonagem,
+        modificacoes: is2d6 ? '' : modificacoesPersonagem,
+        nivel: is2d6 ? '' : nivelPersonagem,
         sanAtual: Number(sanAtual),
         sanMax: Number(sanMax),
         atributos,
         atributos2d6,
-        pericias,
-        proficiencias,
-        habilidades,
-        passiva,
-        poderes,
-        magias2d6,
+        pericias: periciasFiltradas,
+        proficiencias: is2d6 ? '' : proficiencias,
+        habilidades: is2d6 ? '' : habilidades,
+        passiva: is2d6 ? '' : passiva,
+        poderes: is2d6 ? '' : poderes,
+        magias2d6: is2d6 ? magias2d6 : '',
         equipamentos,
         anotacoes,
       };
@@ -765,9 +893,7 @@ export function App() {
         recursoAtual: Number(peAtual),
         recursoMax: Number(peMax),
         iniciativa: Number(
-          campanha.sistemaBase === 'SOMA_2D6'
-            ? atributos2d6.Instinto
-            : pericias['Iniciativa'] ?? atributos.AGI ?? 0
+          is2d6 ? atributos2d6.Instinto : pericias['Iniciativa'] ?? atributos.AGI ?? 0
         ),
         notaMestre: anotacoes,
         dadosJson: JSON.stringify(dadosCompletos),
@@ -806,7 +932,13 @@ export function App() {
     setNpcAtaques(
       dados.ataquesNpc && dados.ataquesNpc.length > 0
         ? dados.ataquesNpc
-        : [{ nome: 'Ataque 1', formulaAcerto: '1d20+4', dano: '1d8+2' }]
+        : [
+            {
+              nome: 'Ataque 1',
+              formulaAcerto: campanha?.sistemaBase === 'SOMA_2D6' ? '2d6+3' : '1d20+4',
+              dano: '1d8+2',
+            },
+          ]
     );
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -820,7 +952,13 @@ export function App() {
     setNpcPeMax(10);
     setNpcDefesa(12);
     setNpcNotas('');
-    setNpcAtaques([{ nome: 'Ataque 1', formulaAcerto: '1d20+4', dano: '1d8+2' }]);
+    setNpcAtaques([
+      {
+        nome: 'Ataque 1',
+        formulaAcerto: campanha?.sistemaBase === 'SOMA_2D6' ? '2d6+3' : '1d20+4',
+        dano: '1d8+2',
+      },
+    ]);
   };
 
   // Criar ou Atualizar Monstro / NPC com múltiplos ataques
@@ -1117,17 +1255,116 @@ export function App() {
     }
   };
 
+  // ==================== TEMAS VISUAIS POR PAPEL ====================
+  // MESTRE: Dourado & Azul Royal | JOGADOR: Preto Obsidiana & Dourado
+  const ehMestre = usuario?.papel === 'MESTRE';
+
+  const tema = ehMestre
+    ? {
+        fundoPagina:
+          'min-h-screen bg-[#060d1f] text-amber-50 relative overflow-x-hidden selection:bg-amber-500 selection:text-slate-950',
+        headerBg:
+          'sticky top-0 z-30 border-b border-amber-500/35 bg-[#071129]/95 px-4 py-3 backdrop-blur shadow-[0_4px_24px_rgba(30,64,175,0.28)]',
+        cardBg: 'border-blue-800/70 bg-[#0b1736]/80 shadow-[0_0_25px_rgba(29,78,216,0.12)]',
+        subCardBg: 'border-blue-900/70 bg-[#060d1f]/90',
+        inputBg:
+          'border-blue-800/80 bg-[#050b1a] text-amber-50 focus:border-amber-400 focus:outline-none',
+        btnPrimario:
+          'bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600 text-slate-950 font-black hover:from-amber-400 hover:to-yellow-400 shadow-[0_0_15px_rgba(245,158,11,0.35)]',
+        btnSecundario:
+          'border border-amber-500/40 bg-blue-950/70 text-amber-200 hover:border-amber-400 hover:bg-blue-900/80',
+        tabAtiva:
+          'bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 shadow-[0_0_14px_rgba(245,158,11,0.35)]',
+        tabInativa:
+          'border border-blue-900/60 bg-[#0b1736]/70 text-blue-200 hover:border-amber-500/40 hover:text-amber-300',
+        badgeDestaque: 'border-amber-400/50 bg-blue-950/80 text-amber-300',
+        textoDestaque: 'text-amber-400',
+        bordaDestaque: 'border-amber-500/60',
+      }
+    : {
+        fundoPagina:
+          'min-h-screen bg-[#050505] text-amber-50 relative overflow-x-hidden selection:bg-amber-500 selection:text-black',
+        headerBg:
+          'sticky top-0 z-30 border-b border-amber-500/30 bg-[#080808]/95 px-4 py-3 backdrop-blur shadow-[0_4px_24px_rgba(245,158,11,0.12)]',
+        cardBg: 'border-amber-500/25 bg-[#0e0e0e]/90 shadow-[0_0_25px_rgba(245,158,11,0.06)]',
+        subCardBg: 'border-zinc-800/90 bg-[#070707]',
+        inputBg:
+          'border-zinc-800 bg-[#050505] text-amber-50 focus:border-amber-400 focus:outline-none',
+        btnPrimario:
+          'bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600 text-black font-black hover:from-amber-400 hover:to-yellow-400 shadow-[0_0_15px_rgba(245,158,11,0.3)]',
+        btnSecundario:
+          'border border-amber-500/35 bg-zinc-900 text-amber-300 hover:border-amber-400 hover:bg-zinc-800',
+        tabAtiva:
+          'bg-gradient-to-r from-amber-500 to-yellow-500 text-black shadow-[0_0_14px_rgba(245,158,11,0.3)]',
+        tabInativa:
+          'border border-zinc-800 bg-[#111111] text-zinc-400 hover:border-amber-500/40 hover:text-amber-300',
+        badgeDestaque: 'border-amber-500/40 bg-amber-950/30 text-amber-300',
+        textoDestaque: 'text-amber-400',
+        bordaDestaque: 'border-amber-500/50',
+      };
+
+  // Ornamentos nos 4 cantos da tela conforme o papel (Mestre = Azul & Dourado | Jogador = Preto & Dourado)
+  const OrnamentosCantos = () => (
+    <>
+      <div
+        className={`pointer-events-none fixed top-0 left-0 z-40 h-24 w-24 border-t-4 border-l-4 ${
+          ehMestre
+            ? 'border-amber-400 shadow-[inset_12px_12px_28px_rgba(37,99,235,0.45)]'
+            : 'border-amber-500 shadow-[inset_10px_10px_24px_rgba(245,158,11,0.22)]'
+        }`}
+      />
+      <div
+        className={`pointer-events-none fixed top-0 right-0 z-40 h-24 w-24 border-t-4 border-r-4 ${
+          ehMestre
+            ? 'border-amber-400 shadow-[inset_-12px_12px_28px_rgba(37,99,235,0.45)]'
+            : 'border-amber-500 shadow-[inset_-10px_10px_24px_rgba(245,158,11,0.22)]'
+        }`}
+      />
+      <div
+        className={`pointer-events-none fixed bottom-0 left-0 z-40 h-24 w-24 border-b-4 border-l-4 ${
+          ehMestre
+            ? 'border-blue-500 shadow-[inset_12px_-12px_28px_rgba(245,158,11,0.35)]'
+            : 'border-amber-500 shadow-[inset_10px_-10px_24px_rgba(245,158,11,0.22)]'
+        }`}
+      />
+      <div
+        className={`pointer-events-none fixed right-0 bottom-0 z-40 h-24 w-24 border-r-4 border-b-4 ${
+          ehMestre
+            ? 'border-blue-500 shadow-[inset_-12px_-12px_28px_rgba(245,158,11,0.35)]'
+            : 'border-amber-500 shadow-[inset_-10px_-10px_24px_rgba(245,158,11,0.22)]'
+        }`}
+      />
+    </>
+  );
+
   // ==================== TELA 1: LOGIN / CADASTRO / ESQUECI SENHA ====================
   if (!usuario) {
+    const loginEhMestre = papelAuth === 'MESTRE';
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-950 p-4 text-zinc-100">
-        <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/60 p-8 shadow-2xl">
+      <div
+        className={`flex min-h-screen items-center justify-center p-4 transition-colors ${
+          loginEhMestre ? 'bg-[#060d1f] text-amber-50' : 'bg-[#050505] text-amber-50'
+        }`}
+      >
+        <div
+          className={`w-full max-w-md rounded-2xl border p-8 shadow-2xl ${
+            loginEhMestre
+              ? 'border-amber-500/40 bg-[#0b1736]/90 shadow-[0_0_40px_rgba(37,99,235,0.25)]'
+              : 'border-amber-500/30 bg-[#0d0d0d]/95 shadow-[0_0_40px_rgba(245,158,11,0.12)]'
+          }`}
+        >
           <div className="mb-6 text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-red-800/50 bg-red-950/40 text-xl font-black text-red-500">
+            <div
+              className={`mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border text-xl font-black ${
+                loginEhMestre
+                  ? 'border-amber-400/60 bg-blue-950 text-amber-400'
+                  : 'border-amber-500/50 bg-amber-950/30 text-amber-400'
+              }`}
+            >
               WDP
             </div>
             <h1 className="text-2xl font-black tracking-wide text-white">
-              WHITE <span className="text-red-600">DARK PLACE</span>
+              WHITE <span className="text-amber-400">DARK PLACE</span>
             </h1>
             <p className="mt-1 text-xs text-zinc-400">
               {modoRecuperar
@@ -1150,7 +1387,7 @@ export function App() {
                     value={loginAuth}
                     onChange={(e) => setLoginAuth(e.target.value)}
                     placeholder="Digite seu login"
-                    className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                    className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-amber-400 focus:outline-none"
                     required
                   />
                   <button
@@ -1166,7 +1403,7 @@ export function App() {
 
               {perguntaEncontrada && (
                 <>
-                  <div className="rounded-xl border border-amber-800/50 bg-amber-950/20 p-3">
+                  <div className="rounded-xl border border-amber-500/50 bg-amber-950/20 p-3">
                     <span className="block text-[10px] font-bold uppercase text-amber-400">
                       Pergunta Secreta Cadastrada:
                     </span>
@@ -1181,7 +1418,7 @@ export function App() {
                       type="text"
                       value={respostaSecreta}
                       onChange={(e) => setRespostaSecreta(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-amber-400 focus:outline-none"
                       required
                     />
                   </div>
@@ -1194,7 +1431,7 @@ export function App() {
                       type="password"
                       value={novaSenhaRecuperada}
                       onChange={(e) => setNovaSenhaRecuperada(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-amber-400 focus:outline-none"
                       required
                     />
                   </div>
@@ -1202,7 +1439,7 @@ export function App() {
                   <button
                     type="submit"
                     disabled={carregandoAuth}
-                    className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold uppercase tracking-wider text-white hover:bg-emerald-700 disabled:opacity-50"
+                    className="w-full rounded-xl bg-amber-500 py-3 text-sm font-black uppercase tracking-wider text-black hover:bg-amber-400 disabled:opacity-50"
                   >
                     {carregandoAuth ? 'Salvando...' : 'Redefinir Senha'}
                   </button>
@@ -1228,7 +1465,7 @@ export function App() {
             </form>
           ) : (
             <>
-              <div className="mb-5 grid grid-cols-2 rounded-xl bg-zinc-950 p-1">
+              <div className="mb-5 grid grid-cols-2 rounded-xl bg-black/60 p-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -1237,7 +1474,9 @@ export function App() {
                     setSucessoAuth('');
                   }}
                   className={`rounded-lg py-2 text-xs font-bold transition ${
-                    modoAuth === 'LOGIN' ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
+                    modoAuth === 'LOGIN'
+                      ? 'bg-amber-500 text-black'
+                      : 'text-zinc-400 hover:text-white'
                   }`}
                 >
                   Entrar
@@ -1251,7 +1490,7 @@ export function App() {
                   }}
                   className={`rounded-lg py-2 text-xs font-bold transition ${
                     modoAuth === 'CADASTRAR'
-                      ? 'bg-red-600 text-white'
+                      ? 'bg-amber-500 text-black'
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
@@ -1269,7 +1508,7 @@ export function App() {
                       type="text"
                       value={nomeAuth}
                       onChange={(e) => setNomeAuth(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                      className="w-full rounded-xl border border-zinc-800 bg-black/70 px-3.5 py-2.5 text-sm focus:border-amber-400 focus:outline-none"
                       required
                     />
                   </div>
@@ -1283,7 +1522,7 @@ export function App() {
                     type="text"
                     value={loginAuth}
                     onChange={(e) => setLoginAuth(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                    className="w-full rounded-xl border border-zinc-800 bg-black/70 px-3.5 py-2.5 text-sm focus:border-amber-400 focus:outline-none"
                     required
                   />
                 </div>
@@ -1296,7 +1535,7 @@ export function App() {
                     type="password"
                     value={senhaAuth}
                     onChange={(e) => setSenhaAuth(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                    className="w-full rounded-xl border border-zinc-800 bg-black/70 px-3.5 py-2.5 text-sm focus:border-amber-400 focus:outline-none"
                     required
                   />
                 </div>
@@ -1311,7 +1550,7 @@ export function App() {
                         type="text"
                         value={perguntaSecreta}
                         onChange={(e) => setPerguntaSecreta(e.target.value)}
-                        className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                        className="w-full rounded-xl border border-zinc-800 bg-black/70 px-3.5 py-2.5 text-sm focus:border-amber-400 focus:outline-none"
                         required
                       />
                     </div>
@@ -1324,7 +1563,7 @@ export function App() {
                         value={respostaSecreta}
                         onChange={(e) => setRespostaSecreta(e.target.value)}
                         placeholder="Ex: Kael"
-                        className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                        className="w-full rounded-xl border border-zinc-800 bg-black/70 px-3.5 py-2.5 text-sm focus:border-amber-400 focus:outline-none"
                         required
                       />
                     </div>
@@ -1341,22 +1580,22 @@ export function App() {
                       onClick={() => setPapelAuth('JOGADOR')}
                       className={`rounded-xl border py-2.5 text-xs font-bold transition ${
                         papelAuth === 'JOGADOR'
-                          ? 'border-red-600 bg-red-950/30 text-white'
-                          : 'border-zinc-800 bg-zinc-950 text-zinc-400'
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                          : 'border-zinc-800 bg-black/60 text-zinc-400'
                       }`}
                     >
-                      Jogador
+                      Jogador (Preto & Dourado)
                     </button>
                     <button
                       type="button"
                       onClick={() => setPapelAuth('MESTRE')}
                       className={`rounded-xl border py-2.5 text-xs font-bold transition ${
                         papelAuth === 'MESTRE'
-                          ? 'border-red-600 bg-red-950/30 text-white'
-                          : 'border-zinc-800 bg-zinc-950 text-zinc-400'
+                          ? 'border-amber-400 bg-blue-900/70 text-amber-300'
+                          : 'border-zinc-800 bg-black/60 text-zinc-400'
                       }`}
                     >
-                      Mestre
+                      Mestre (Azul & Dourado)
                     </button>
                   </div>
                 </div>
@@ -1376,7 +1615,7 @@ export function App() {
                 <button
                   type="submit"
                   disabled={carregandoAuth}
-                  className="w-full rounded-xl bg-red-600 py-3 text-sm font-bold uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
+                  className="w-full rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 py-3 text-sm font-black uppercase tracking-wider text-black hover:from-amber-400 hover:to-yellow-400 disabled:opacity-50"
                 >
                   {carregandoAuth
                     ? 'Conectando...'
@@ -1396,7 +1635,7 @@ export function App() {
                       setErroAuth('');
                       setSucessoAuth('');
                     }}
-                    className="block w-full pt-1 text-center text-xs text-zinc-400 underline hover:text-red-400"
+                    className="block w-full pt-1 text-center text-xs text-zinc-400 underline hover:text-amber-400"
                   >
                     Esqueci minha senha
                   </button>
@@ -1409,77 +1648,151 @@ export function App() {
     );
   }
 
-  // ==================== TELA 2: LOBBY DE CAMPANHAS ====================
+  // ==================== TELA 2: LOBBY & ABA DE CAMPANHAS SALVAS ====================
   if (!campanha) {
     return (
-      <div className="min-h-screen bg-zinc-950 p-6 text-zinc-100">
-        <header className="mx-auto mb-10 flex max-w-4xl items-center justify-between border-b border-zinc-800 pb-4">
-          <h1 className="text-xl font-black tracking-wide">
-            WHITE <span className="text-red-600">DARK PLACE</span>
-          </h1>
+      <div className={`${tema.fundoPagina} p-6`}>
+        <OrnamentosCantos />
+
+        <header
+          className={`mx-auto mb-8 flex max-w-5xl items-center justify-between border-b pb-4 ${
+            ehMestre ? 'border-amber-500/35' : 'border-amber-500/25'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <h1 className="text-xl font-black tracking-wide text-white">
+              WHITE <span className="text-amber-400">DARK PLACE</span>
+            </h1>
+            <span
+              className={`rounded-lg border px-2.5 py-0.5 text-[10px] font-black uppercase ${tema.badgeDestaque}`}
+            >
+              {ehMestre ? 'Modo Mestre' : 'Modo Jogador'}
+            </span>
+          </div>
           <div className="flex items-center gap-3">
             <button
               onClick={() => setAbertoPerfil(true)}
-              className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-semibold hover:border-red-600"
+              className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${tema.btnSecundario}`}
             >
               <img
                 src={
                   usuario.avatarUrl ||
-                  `https://ui-avatars.com/api/?name=${encodeURIComponent(usuario.nome)}&background=dc2626&color=fff`
+                  `https://ui-avatars.com/api/?name=${encodeURIComponent(usuario.nome)}&background=d97706&color=000`
                 }
                 alt="Avatar"
                 className="h-6 w-6 rounded-full object-cover"
               />
               <span>{usuario.nome}</span>
-              <span className="rounded bg-red-950 px-1.5 py-0.5 text-[10px] text-red-400">
-                Perfil
-              </span>
+              <span className="text-amber-400">• Perfil</span>
             </button>
             <button
               onClick={handleSair}
-              className="rounded-xl border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:text-white"
+              className={`rounded-xl px-3 py-1.5 text-xs ${tema.btnSecundario}`}
             >
               Sair
             </button>
           </div>
         </header>
 
-        <div className="mx-auto grid max-w-4xl gap-6 md:grid-cols-2">
-          <form
-            onSubmit={handleEntrarCampanha}
-            className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6"
-          >
-            <h2 className="mb-2 text-lg font-bold">Entrar em uma Mesa</h2>
-            <p className="mb-4 text-xs text-zinc-400">Digite o código de convite enviado pelo Mestre.</p>
+        {/* LISTA DE CAMPANHAS SALVAS (ACESSO COM 1 CLIQUE SEM PRECISAR DE CÓDIGO) */}
+        <section className={`mx-auto mb-8 max-w-5xl rounded-2xl border p-6 ${tema.cardBg}`}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-black uppercase tracking-wide text-amber-400">
+                Minhas Campanhas Salvas ({campanhasSalvas.length})
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Clique em qualquer campanha abaixo para entrar direto, sem precisar digitar o código novamente.
+              </p>
+            </div>
+          </div>
+
+          {campanhasSalvas.length === 0 ? (
+            <div className={`rounded-xl border p-6 text-center text-xs text-zinc-400 ${tema.subCardBg}`}>
+              Você ainda não entrou em nenhuma campanha. Entre com um código abaixo ou crie uma mesa e ela ficará salva aqui automaticamente!
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {campanhasSalvas.map((c) => (
+                <div
+                  key={c.id}
+                  className={`flex flex-col justify-between rounded-xl border p-4 transition hover:border-amber-400 ${tema.subCardBg}`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold ${tema.badgeDestaque}`}
+                      >
+                        {c.codigoConvite}
+                      </span>
+                      <span className="text-[10px] font-bold uppercase text-zinc-400">
+                        {c.sistemaBase === 'SOMA_2D6' ? '2D6 • Última Evidência' : 'D20 Completo'}
+                      </span>
+                    </div>
+                    <h3 className="mt-2 text-base font-black text-white">{c.titulo}</h3>
+                    {c.mestreNome && (
+                      <p className="mt-0.5 text-xs text-zinc-400">Mestre: {c.mestreNome}</p>
+                    )}
+                  </div>
+
+                  <div className="mt-4 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => selecionarCampanha(c, usuario)}
+                      className={`flex-1 rounded-xl py-2 text-xs uppercase tracking-wider ${tema.btnPrimario}`}
+                    >
+                      Entrar na Mesa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removerCampanhaDoHistorico(c.id)}
+                      className="rounded-xl border border-zinc-800 px-2.5 py-2 text-xs text-zinc-400 hover:border-red-500 hover:text-red-400"
+                      title="Remover da minha lista"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* ENTRAR COM NOVO CÓDIGO OU CRIAR NOVA CAMPANHA */}
+        <div className="mx-auto grid max-w-5xl gap-6 md:grid-cols-2">
+          <form onSubmit={handleEntrarCampanha} className={`rounded-2xl border p-6 ${tema.cardBg}`}>
+            <h2 className="mb-2 text-lg font-bold text-white">Entrar com Novo Código</h2>
+            <p className="mb-4 text-xs text-zinc-400">
+              Na primeira vez, digite o código enviado pelo Mestre. Depois ela ficará salva acima.
+            </p>
             <input
               type="text"
               placeholder="EX: A1B2C3"
               value={codigoEntrada}
               onChange={(e) => setCodigoEntrada(e.target.value.toUpperCase())}
-              className="mb-4 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-center font-mono text-lg tracking-widest uppercase focus:border-red-600 focus:outline-none"
+              className={`mb-4 w-full rounded-xl border px-4 py-3 text-center font-mono text-lg tracking-widest uppercase ${tema.inputBg}`}
               required
             />
             <button
               type="submit"
-              className="w-full rounded-xl bg-red-600 py-3 text-sm font-bold uppercase hover:bg-red-700"
+              className={`w-full rounded-xl py-3 text-sm uppercase ${tema.btnPrimario}`}
             >
-              Entrar com Código
+              Entrar e Salvar Campanha
             </button>
           </form>
 
-          {usuario.papel === 'MESTRE' && (
-            <form
-              onSubmit={handleCriarCampanha}
-              className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6"
-            >
-              <h2 className="mb-2 text-lg font-bold">Criar Nova Campanha</h2>
-              <p className="mb-4 text-xs text-zinc-400">Inicie uma mesa como Mestre e gere o código.</p>
+          {ehMestre && (
+            <form onSubmit={handleCriarCampanha} className={`rounded-2xl border p-6 ${tema.cardBg}`}>
+              <h2 className="mb-2 text-lg font-bold text-white">Criar Nova Campanha</h2>
+              <p className="mb-4 text-xs text-zinc-400">
+                Inicie uma mesa como Mestre e gere o código de convite.
+              </p>
               <input
                 type="text"
                 placeholder="Nome da Campanha"
                 value={tituloNovaCampanha}
                 onChange={(e) => setTituloNovaCampanha(e.target.value)}
-                className="mb-3 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                className={`mb-3 w-full rounded-xl border px-3.5 py-2.5 text-sm ${tema.inputBg}`}
                 required
               />
               <select
@@ -1487,14 +1800,14 @@ export function App() {
                 onChange={(e) =>
                   setSistemaNovaCampanha(e.target.value as 'SOMA_2D6' | 'MAIOR_D20')
                 }
-                className="mb-4 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm focus:border-red-600 focus:outline-none"
+                className={`mb-4 w-full rounded-xl border px-3.5 py-2.5 text-sm ${tema.inputBg}`}
               >
                 <option value="MAIOR_D20">Sistema D20 (Ficha Completa + Maior d20)</option>
                 <option value="SOMA_2D6">Sistema 2D6 (A Última Evidência — Soma 2d6)</option>
               </select>
               <button
                 type="submit"
-                className="w-full rounded-xl bg-zinc-100 py-3 text-sm font-bold uppercase text-zinc-950 hover:bg-white"
+                className={`w-full rounded-xl py-3 text-sm uppercase ${tema.btnPrimario}`}
               >
                 Criar Mesa
               </button>
@@ -1503,7 +1816,7 @@ export function App() {
         </div>
 
         {erroCampanha && (
-          <p className="mx-auto mt-4 max-w-4xl text-center text-sm text-red-400">{erroCampanha}</p>
+          <p className="mx-auto mt-4 max-w-5xl text-center text-sm text-red-400">{erroCampanha}</p>
         )}
 
         {abertoPerfil && (
@@ -1535,12 +1848,20 @@ export function App() {
 
   // ==================== TELA 3: MESA ATIVA (WHITE DARK PLACE) ====================
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+    <div className={tema.fundoPagina}>
+      <OrnamentosCantos />
+
       {/* BANNER FLUTUANTE DE ROLAGEM NO TOPO */}
       {alertaRolagem && (
-        <div className="fixed top-4 right-4 left-4 z-50 mx-auto max-w-lg rounded-2xl border-2 border-red-500 bg-zinc-900/95 p-4 shadow-[0_0_25px_rgba(239,68,68,0.4)] backdrop-blur">
+        <div
+          className={`fixed top-4 right-4 left-4 z-50 mx-auto max-w-lg rounded-2xl border-2 p-4 backdrop-blur ${
+            ehMestre
+              ? 'border-amber-400 bg-[#08132e]/95 shadow-[0_0_28px_rgba(245,158,11,0.45)]'
+              : 'border-amber-500 bg-[#0c0c0c]/95 shadow-[0_0_28px_rgba(245,158,11,0.4)]'
+          }`}
+        >
           <div className="flex items-center justify-between">
-            <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+            <span className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-black">
               Nova Rolagem de Dado
             </span>
             <button
@@ -1552,47 +1873,60 @@ export function App() {
           </div>
           <p className="mt-1.5 text-sm font-bold text-white">
             {alertaRolagem.autor}{' '}
-            <span className="font-normal text-zinc-400">rolou {alertaRolagem.descricao}</span>
+            <span className="font-normal text-zinc-300">rolou {alertaRolagem.descricao}</span>
           </p>
-          <p className="mt-1 font-mono text-xl font-black text-red-400">{alertaRolagem.resultado}</p>
+          <p className="mt-1 font-mono text-xl font-black text-amber-400">
+            {alertaRolagem.resultado}
+          </p>
         </div>
       )}
 
       {/* CABEÇALHO SUPERIOR */}
-      <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-950/90 px-4 py-3 backdrop-blur">
+      <header className={tema.headerBg}>
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="text-lg font-black tracking-wide">
-              WHITE <span className="text-red-600">DARK PLACE</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-lg font-black tracking-wide text-white">
+              WHITE <span className="text-amber-400">DARK PLACE</span>
             </span>
             <span className="hidden text-zinc-600 sm:inline">|</span>
-            <span className="text-sm font-semibold text-zinc-300">{campanha.titulo}</span>
-            <span className="rounded-lg border border-red-800/50 bg-red-950/40 px-2.5 py-0.5 font-mono text-xs font-bold text-red-400">
+            <span className="text-sm font-bold text-amber-100">{campanha.titulo}</span>
+            <span
+              className={`rounded-lg border px-2.5 py-0.5 font-mono text-xs font-bold ${tema.badgeDestaque}`}
+            >
               Código: {campanha.codigoConvite}
+            </span>
+            <span
+              className={`rounded-lg border px-2 py-0.5 text-[10px] font-black uppercase ${
+                ehMestre
+                  ? 'border-blue-400/50 bg-blue-900/70 text-amber-300'
+                  : 'border-amber-500/40 bg-zinc-900 text-amber-400'
+              }`}
+            >
+              {ehMestre ? 'Mestre' : 'Jogador'}
             </span>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               onClick={() => setAbertoPerfil(true)}
-              className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-semibold hover:border-red-600"
+              className={`flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold ${tema.btnSecundario}`}
             >
               <img
                 src={
                   usuario.avatarUrl ||
-                  `https://ui-avatars.com/api/?name=${encodeURIComponent(usuario.nome)}&background=dc2626&color=fff`
+                  `https://ui-avatars.com/api/?name=${encodeURIComponent(usuario.nome)}&background=d97706&color=000`
                 }
                 alt="Perfil"
                 className="h-6 w-6 rounded-full object-cover"
               />
               <span>{usuario.nome}</span>
-              <span className="text-red-400">• Perfil</span>
+              <span className="text-amber-400">• Perfil</span>
             </button>
             <button
-              onClick={() => selecionarCampanha(null)}
-              className="rounded-xl border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:text-white"
+              onClick={() => setAbaAtiva('CAMPANHAS')}
+              className={`rounded-xl px-3 py-1.5 text-xs font-bold ${tema.btnSecundario}`}
             >
-              Trocar Mesa
+              Campanhas ({campanhasSalvas.length})
             </button>
           </div>
         </div>
@@ -1601,12 +1935,16 @@ export function App() {
       {/* LAYOUT PRINCIPAL */}
       <div className="mx-auto grid max-w-7xl gap-6 p-4 lg:grid-cols-12">
         <main className="space-y-4 lg:col-span-8">
-          <div className="flex flex-wrap gap-2 border-b border-zinc-800 pb-3">
-            {usuario.papel === 'JOGADOR' && (
+          <div
+            className={`flex flex-wrap gap-2 border-b pb-3 ${
+              ehMestre ? 'border-blue-900/70' : 'border-zinc-800'
+            }`}
+          >
+            {!ehMestre && (
               <button
                 onClick={() => setAbaAtiva('FICHA')}
-                className={`rounded-xl px-4 py-2 text-xs font-bold uppercase ${
-                  abaAtiva === 'FICHA' ? 'bg-red-600 text-white' : 'bg-zinc-900 text-zinc-400'
+                className={`rounded-xl px-4 py-2 text-xs font-bold uppercase transition ${
+                  abaAtiva === 'FICHA' ? tema.tabAtiva : tema.tabInativa
                 }`}
               >
                 Minha Ficha
@@ -1614,36 +1952,44 @@ export function App() {
             )}
             <button
               onClick={() => setAbaAtiva('JOGADORES')}
-              className={`rounded-xl px-4 py-2 text-xs font-bold uppercase ${
-                abaAtiva === 'JOGADORES' ? 'bg-red-600 text-white' : 'bg-zinc-900 text-zinc-400'
+              className={`rounded-xl px-4 py-2 text-xs font-bold uppercase transition ${
+                abaAtiva === 'JOGADORES' ? tema.tabAtiva : tema.tabInativa
               }`}
             >
-              {usuario.papel === 'MESTRE' ? 'Fichas & Monstros' : 'Grupo & Encontros'}
+              {ehMestre ? 'Fichas & Monstros' : 'Grupo & Encontros'}
             </button>
             <button
               onClick={() => setAbaAtiva('PISTAS')}
-              className={`rounded-xl px-4 py-2 text-xs font-bold uppercase ${
-                abaAtiva === 'PISTAS' ? 'bg-red-600 text-white' : 'bg-zinc-900 text-zinc-400'
+              className={`rounded-xl px-4 py-2 text-xs font-bold uppercase transition ${
+                abaAtiva === 'PISTAS' ? tema.tabAtiva : tema.tabInativa
               }`}
             >
               Pistas ({pistas.length})
             </button>
             <button
               onClick={() => setAbaAtiva('COMPENDIO')}
-              className={`rounded-xl px-4 py-2 text-xs font-bold uppercase ${
-                abaAtiva === 'COMPENDIO' ? 'bg-red-600 text-white' : 'bg-zinc-900 text-zinc-400'
+              className={`rounded-xl px-4 py-2 text-xs font-bold uppercase transition ${
+                abaAtiva === 'COMPENDIO' ? tema.tabAtiva : tema.tabInativa
               }`}
             >
               Compêndio ({compendio.length})
             </button>
+            <button
+              onClick={() => setAbaAtiva('CAMPANHAS')}
+              className={`rounded-xl px-4 py-2 text-xs font-bold uppercase transition ${
+                abaAtiva === 'CAMPANHAS' ? tema.tabAtiva : tema.tabInativa
+              }`}
+            >
+              Campanhas ({campanhasSalvas.length})
+            </button>
           </div>
 
           {/* PAINEL DE COMBATE RÁPIDO PARA JOGADOR QUANDO HÁ ALVO SELECIONADO */}
-          {usuario.papel === 'JOGADOR' && alvoSelecionado && (
-            <div className="rounded-2xl border-2 border-red-600/70 bg-red-950/20 p-4 shadow-lg">
+          {!ehMestre && alvoSelecionado && (
+            <div className="rounded-2xl border-2 border-amber-500/70 bg-amber-950/20 p-4 shadow-lg">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="text-[10px] font-black uppercase tracking-wider text-red-400">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-400">
                     Alvo Selecionado em Combate
                   </span>
                   <h3 className="text-base font-black text-white">
@@ -1670,7 +2016,7 @@ export function App() {
                   <select
                     value={periciaAtaqueJogador}
                     onChange={(e) => setPericiaAtaqueJogador(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs font-bold text-white"
+                    className={`w-full rounded-xl border px-2.5 py-2 text-xs font-bold ${tema.inputBg}`}
                   >
                     {(ehSistemaD20 ? Object.keys(pericias) : PERICIAS_2D6).map((nomeP) => {
                       const val = pericias[nomeP] ?? 0;
@@ -1696,7 +2042,7 @@ export function App() {
                         qtdDados
                       );
                     }}
-                    className="w-full rounded-xl bg-red-600 py-2 text-xs font-black uppercase text-white hover:bg-red-700"
+                    className={`w-full rounded-xl py-2 text-xs uppercase ${tema.btnPrimario}`}
                   >
                     1. Rolar Acerto
                   </button>
@@ -1711,7 +2057,7 @@ export function App() {
                     value={formulaDanoJogador}
                     onChange={(e) => setFormulaDanoJogador(e.target.value)}
                     placeholder="1d8+2"
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-center text-xs font-bold text-white"
+                    className={`w-full rounded-xl border px-2.5 py-2 text-center text-xs font-bold ${tema.inputBg}`}
                   />
                 </div>
 
@@ -1732,7 +2078,7 @@ export function App() {
                         -danoCausado
                       );
                     }}
-                    className="w-full rounded-xl bg-amber-600 py-2 text-xs font-black uppercase text-white hover:bg-amber-700"
+                    className="w-full rounded-xl bg-red-600 py-2 text-xs font-black uppercase text-white hover:bg-red-700"
                   >
                     2. Rolar & Causar Dano
                   </button>
@@ -1741,12 +2087,145 @@ export function App() {
             </div>
           )}
 
+          {/* ABA CAMPANHAS (TROCA RÁPIDA COM 1 CLIQUE) */}
+          {abaAtiva === 'CAMPANHAS' && (
+            <div className={`space-y-6 rounded-2xl border p-5 ${tema.cardBg}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-black uppercase text-amber-400">
+                    Campanhas Salvas
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Troque de campanha com 1 clique ou entre em uma nova sem perder as anteriores.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => selecionarCampanha(null)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold ${tema.btnSecundario}`}
+                >
+                  Ir para Lobby Geral
+                </button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                {campanhasSalvas.map((c) => {
+                  const ehAtual = c.id === campanha.id;
+                  return (
+                    <div
+                      key={c.id}
+                      className={`rounded-xl border p-4 ${
+                        ehAtual ? `border-2 ${tema.bordaDestaque} ${tema.subCardBg}` : tema.subCardBg
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold ${tema.badgeDestaque}`}
+                        >
+                          {c.codigoConvite}
+                        </span>
+                        {ehAtual && (
+                          <span className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase text-black">
+                            Mesa Atual
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-2 text-base font-black text-white">{c.titulo}</h3>
+                      <p className="text-xs text-zinc-400">
+                        {c.sistemaBase === 'SOMA_2D6'
+                          ? 'Sistema 2D6 (A Última Evidência)'
+                          : 'Sistema D20 Completo'}
+                        {c.mestreNome ? ` • Mestre: ${c.mestreNome}` : ''}
+                      </p>
+                      <div className="mt-3 flex gap-2">
+                        {!ehAtual && (
+                          <button
+                            type="button"
+                            onClick={() => selecionarCampanha(c, usuario)}
+                            className={`flex-1 rounded-xl py-2 text-xs uppercase ${tema.btnPrimario}`}
+                          >
+                            Entrar Agora
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removerCampanhaDoHistorico(c.id)}
+                          className="rounded-xl border border-zinc-800 px-3 py-2 text-xs text-zinc-400 hover:border-red-500 hover:text-red-400"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="grid gap-4 border-t border-zinc-800/80 pt-4 md:grid-cols-2">
+                <form onSubmit={handleEntrarCampanha} className="space-y-2">
+                  <label className="block text-xs font-bold uppercase text-amber-300">
+                    Entrar em outra mesa (Código)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="EX: A1B2C3"
+                      value={codigoEntrada}
+                      onChange={(e) => setCodigoEntrada(e.target.value.toUpperCase())}
+                      className={`flex-1 rounded-xl border px-3 py-2 font-mono text-xs uppercase ${tema.inputBg}`}
+                      required
+                    />
+                    <button
+                      type="submit"
+                      className={`rounded-xl px-4 py-2 text-xs uppercase ${tema.btnPrimario}`}
+                    >
+                      Entrar
+                    </button>
+                  </div>
+                </form>
+
+                {ehMestre && (
+                  <form onSubmit={handleCriarCampanha} className="space-y-2">
+                    <label className="block text-xs font-bold uppercase text-amber-300">
+                      Criar nova campanha
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        placeholder="Título da campanha"
+                        value={tituloNovaCampanha}
+                        onChange={(e) => setTituloNovaCampanha(e.target.value)}
+                        className={`flex-1 rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
+                        required
+                      />
+                      <select
+                        value={sistemaNovaCampanha}
+                        onChange={(e) =>
+                          setSistemaNovaCampanha(e.target.value as 'SOMA_2D6' | 'MAIOR_D20')
+                        }
+                        className={`rounded-xl border px-2.5 py-2 text-xs ${tema.inputBg}`}
+                      >
+                        <option value="MAIOR_D20">D20</option>
+                        <option value="SOMA_2D6">2D6</option>
+                      </select>
+                      <button
+                        type="submit"
+                        className={`rounded-xl px-4 py-2 text-xs uppercase ${tema.btnPrimario}`}
+                      >
+                        Criar
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* ABA 1: MINHA FICHA (JOGADOR) */}
-          {abaAtiva === 'FICHA' && usuario.papel === 'JOGADOR' && (
-            <div className="space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5">
+          {abaAtiva === 'FICHA' && !ehMestre && (
+            <div className={`space-y-6 rounded-2xl border p-5 ${tema.cardBg}`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-bold">
+                  <h2 className="text-lg font-bold text-white">
                     {ehSistemaD20
                       ? 'Ficha de Personagem (Sistema D20 Completo)'
                       : 'Ficha — A Última Evidência (Sistema 2D6)'}
@@ -1764,7 +2243,7 @@ export function App() {
                 <button
                   onClick={handleSalvarFicha}
                   disabled={salvandoFicha}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold uppercase text-white hover:bg-emerald-700 disabled:opacity-50"
+                  className={`rounded-xl px-4 py-2 text-xs uppercase disabled:opacity-50 ${tema.btnPrimario}`}
                 >
                   {salvandoFicha ? 'Salvando...' : 'Salvar Ficha na Mesa'}
                 </button>
@@ -1774,7 +2253,7 @@ export function App() {
               {ehSistemaD20 ? (
                 <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
                       Nomes
                     </label>
                     <input
@@ -1782,11 +2261,11 @@ export function App() {
                       placeholder="Nome do Personagem"
                       value={nomePersonagem}
                       onChange={(e) => setNomePersonagem(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                      className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
                       Classe
                     </label>
                     <input
@@ -1794,11 +2273,11 @@ export function App() {
                       placeholder="Ex: Combatente / Ocultista"
                       value={classePersonagem}
                       onChange={(e) => setClassePersonagem(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                      className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
                       Trilha
                     </label>
                     <input
@@ -1806,11 +2285,11 @@ export function App() {
                       placeholder="Ex: Aniquilador / Graduado"
                       value={trilhaPersonagem}
                       onChange={(e) => setTrilhaPersonagem(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                      className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
                       Gênese
                     </label>
                     <input
@@ -1818,11 +2297,11 @@ export function App() {
                       placeholder="Origem / Linhagem"
                       value={genesePersonagem}
                       onChange={(e) => setGenesePersonagem(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                      className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
                       Modificações
                     </label>
                     <input
@@ -1830,11 +2309,11 @@ export function App() {
                       placeholder="Alterações / Cicatrizes"
                       value={modificacoesPersonagem}
                       onChange={(e) => setModificacoesPersonagem(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                      className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase text-zinc-400">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-amber-400">
                       Nível
                     </label>
                     <input
@@ -1842,7 +2321,7 @@ export function App() {
                       placeholder="Ex: Nível 5 / 25%"
                       value={nivelPersonagem}
                       onChange={(e) => setNivelPersonagem(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                      className={`w-full rounded-xl border px-3 py-2 text-sm ${tema.inputBg}`}
                     />
                   </div>
                 </div>
@@ -1853,21 +2332,21 @@ export function App() {
                     placeholder="Nome do Investigador / Personagem"
                     value={nomePersonagem}
                     onChange={(e) => setNomePersonagem(e.target.value)}
-                    className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm"
+                    className={`rounded-xl border px-3.5 py-2.5 text-sm ${tema.inputBg}`}
                   />
                   <input
                     type="text"
                     placeholder="Ocupação / Arquétipo / Origem"
                     value={classePersonagem}
                     onChange={(e) => setClassePersonagem(e.target.value)}
-                    className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm"
+                    className={`rounded-xl border px-3.5 py-2.5 text-sm ${tema.inputBg}`}
                   />
                 </div>
               )}
 
               {/* PONTOS DE VIDA / PONTOS DE ESFORÇO / SANIDADE */}
               <div className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
                   <span className="text-xs font-bold text-red-400">➖ PONTOS VIDA (PV)</span>
                   <div className="mt-1 flex items-center gap-2">
                     <input
@@ -1885,7 +2364,7 @@ export function App() {
                     />
                   </div>
                 </div>
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
                   <span className="text-xs font-bold text-amber-400">➖ PONTOS ESFORÇO (PE)</span>
                   <div className="mt-1 flex items-center gap-2">
                     <input
@@ -1903,7 +2382,7 @@ export function App() {
                     />
                   </div>
                 </div>
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
                   <span className="text-xs font-bold text-sky-400">➖ SANIDADE (SAN)</span>
                   <div className="mt-1 flex items-center gap-2">
                     <input
@@ -1926,16 +2405,16 @@ export function App() {
               {/* ATRIBUTOS: D20 vs 2D6 (A ÚLTIMA EVIDÊNCIA) */}
               {ehSistemaD20 ? (
                 <div>
-                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">
                     ATRIBUTOS (clique em Rolar para jogar os dados do atributo)
                   </h3>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                     {(['FOR', 'VIG', 'AGI', 'INT', 'DOM'] as ChaveAtributoD20[]).map((attr) => (
                       <div
                         key={attr}
-                        className="flex flex-col items-center rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                        className={`flex flex-col items-center rounded-xl border p-3 ${tema.subCardBg}`}
                       >
-                        <span className="text-xs font-black uppercase text-zinc-300">{attr}</span>
+                        <span className="text-xs font-black uppercase text-amber-300">{attr}</span>
                         <input
                           type="number"
                           value={atributos[attr]}
@@ -1947,7 +2426,7 @@ export function App() {
                         <button
                           type="button"
                           onClick={() => rolarTeste(`Atributo ${attr}`, 0, atributos[attr])}
-                          className="w-full rounded-lg bg-red-600/90 py-1 text-[11px] font-bold text-white hover:bg-red-600"
+                          className={`w-full rounded-lg py-1 text-[11px] ${tema.btnPrimario}`}
                         >
                           Rolar
                         </button>
@@ -1957,7 +2436,7 @@ export function App() {
                 </div>
               ) : (
                 <div>
-                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">
                     ATRIBUTOS — A ÚLTIMA EVIDÊNCIA (rola 2d6 + valor do atributo)
                   </h3>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -1966,9 +2445,9 @@ export function App() {
                     ).map((attr) => (
                       <div
                         key={attr}
-                        className="flex flex-col items-center rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                        className={`flex flex-col items-center rounded-xl border p-3 ${tema.subCardBg}`}
                       >
-                        <span className="text-xs font-black uppercase text-zinc-300">
+                        <span className="text-xs font-black uppercase text-amber-300">
                           {LABELS_ATRIBUTOS_2D6[attr]}
                         </span>
                         <input
@@ -1991,7 +2470,7 @@ export function App() {
                               2
                             )
                           }
-                          className="w-full rounded-lg bg-red-600/90 py-1 text-[11px] font-bold text-white hover:bg-red-600"
+                          className={`w-full rounded-lg py-1 text-[11px] ${tema.btnPrimario}`}
                         >
                           Rolar 2d6
                         </button>
@@ -2005,7 +2484,7 @@ export function App() {
               {ehSistemaD20 ? (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">
                       Perícias por Atributo (rola d20 do atributo + bônus)
                     </h3>
                     <input
@@ -2013,7 +2492,7 @@ export function App() {
                       placeholder="Filtrar perícia (ex: Ocultismo, Luta...)"
                       value={filtroPericia}
                       onChange={(e) => setFiltroPericia(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs sm:w-64"
+                      className={`w-full rounded-xl border px-3 py-1.5 text-xs sm:w-64 ${tema.inputBg}`}
                     />
                   </div>
 
@@ -2026,7 +2505,7 @@ export function App() {
                     return (
                       <div
                         key={grupo.titulo}
-                        className="space-y-2 rounded-2xl border border-zinc-800/80 bg-zinc-950/60 p-4"
+                        className={`space-y-2 rounded-2xl border p-4 ${tema.subCardBg}`}
                       >
                         <div className="flex items-center justify-between border-b border-zinc-800 pb-1.5">
                           <h4 className={`text-xs font-black uppercase tracking-wider ${grupo.cor}`}>
@@ -2074,7 +2553,7 @@ export function App() {
                                         qtdDadosAtributo
                                       )
                                     }
-                                    className="rounded-lg bg-red-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-red-700"
+                                    className={`rounded-lg px-2 py-1 text-[10px] ${tema.btnPrimario}`}
                                   >
                                     Rolar
                                   </button>
@@ -2090,8 +2569,8 @@ export function App() {
               ) : (
                 <div className="space-y-4">
                   <div>
-                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                      Perícias (rola 2d6 + bônus da perícia)
+                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">
+                      Perícias — A Última Evidência (rola 2d6 + bônus)
                     </h3>
                     <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
                       {PERICIAS_2D6.map((nomePericia) => {
@@ -2099,7 +2578,7 @@ export function App() {
                         return (
                           <div
                             key={nomePericia}
-                            className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2"
+                            className={`flex items-center justify-between rounded-xl border px-3 py-2 ${tema.subCardBg}`}
                           >
                             <span className="text-xs font-semibold">{nomePericia}</span>
                             <div className="flex items-center gap-1.5">
@@ -2117,7 +2596,7 @@ export function App() {
                               <button
                                 type="button"
                                 onClick={() => rolarTeste(`Perícia ${nomePericia}`, valor, 2)}
-                                className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
+                                className={`rounded-lg px-2.5 py-1 text-[11px] ${tema.btnPrimario}`}
                               >
                                 Rolar
                               </button>
@@ -2129,7 +2608,7 @@ export function App() {
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-amber-300">
                       Magias & Rituais (Boas, Profanas, Proteção, Cura, Ataque, Invocação)
                     </label>
                     <textarea
@@ -2137,7 +2616,7 @@ export function App() {
                       value={magias2d6}
                       onChange={(e) => setMagias2d6(e.target.value)}
                       placeholder="Liste suas magias, tipo (Cura, Proteção, Profana, Ataque...) e efeito/dano..."
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                      className={`w-full rounded-xl border p-3 text-xs ${tema.inputBg}`}
                     />
                   </div>
                 </div>
@@ -2147,7 +2626,7 @@ export function App() {
               {ehSistemaD20 && (
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-amber-300">
                       PROFICIÊNCIAS
                     </label>
                     <textarea
@@ -2155,11 +2634,11 @@ export function App() {
                       value={proficiencias}
                       onChange={(e) => setProficiencias(e.target.value)}
                       placeholder="- Armas simples, proteções leves..."
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                      className={`w-full rounded-xl border p-3 text-xs ${tema.inputBg}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-amber-300">
                       PASSIVA
                     </label>
                     <textarea
@@ -2167,11 +2646,11 @@ export function App() {
                       value={passiva}
                       onChange={(e) => setPassiva(e.target.value)}
                       placeholder="- Efeitos passivos permanentes..."
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                      className={`w-full rounded-xl border p-3 text-xs ${tema.inputBg}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-amber-300">
                       HABILIDADES
                     </label>
                     <textarea
@@ -2179,11 +2658,11 @@ export function App() {
                       value={habilidades}
                       onChange={(e) => setHabilidades(e.target.value)}
                       placeholder="- Habilidades de classe, trilha e gênese..."
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                      className={`w-full rounded-xl border p-3 text-xs ${tema.inputBg}`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-zinc-300">
+                    <label className="mb-1.5 block text-xs font-black uppercase tracking-wider text-amber-300">
                       PODERES
                     </label>
                     <textarea
@@ -2191,7 +2670,7 @@ export function App() {
                       value={poderes}
                       onChange={(e) => setPoderes(e.target.value)}
                       placeholder="- Poderes, rituais ou técnicas especiais..."
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                      className={`w-full rounded-xl border p-3 text-xs ${tema.inputBg}`}
                     />
                   </div>
                 </div>
@@ -2199,7 +2678,7 @@ export function App() {
 
               {/* INVENTÁRIO / EQUIPAMENTOS */}
               <div>
-                <h3 className="mb-2 text-xs font-black uppercase tracking-wider text-zinc-300">
+                <h3 className="mb-2 text-xs font-black uppercase tracking-wider text-amber-300">
                   INVENTÁRIO & EQUIPAMENTOS
                 </h3>
                 <div className="mb-3 flex flex-wrap gap-2">
@@ -2208,14 +2687,14 @@ export function App() {
                     placeholder="Nome do item / arma"
                     value={novoItemNome}
                     onChange={(e) => setNovoItemNome(e.target.value)}
-                    className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                    className={`flex-1 rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                   />
                   <input
                     type="text"
                     placeholder="Dano / Efeito / Espaços"
                     value={novoItemDetalhes}
                     onChange={(e) => setNovoItemDetalhes(e.target.value)}
-                    className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                    className={`flex-1 rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                   />
                   <button
                     type="button"
@@ -2228,7 +2707,7 @@ export function App() {
                       setNovoItemNome('');
                       setNovoItemDetalhes('');
                     }}
-                    className="rounded-xl bg-zinc-800 px-4 py-2 text-xs font-bold hover:bg-zinc-700"
+                    className={`rounded-xl px-4 py-2 text-xs font-bold ${tema.btnSecundario}`}
                   >
                     + Adicionar
                   </button>
@@ -2237,7 +2716,7 @@ export function App() {
                   {equipamentos.map((item, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${tema.subCardBg}`}
                     >
                       <div>
                         <span className="font-bold text-white">- {item.nome}</span>
@@ -2269,7 +2748,7 @@ export function App() {
                   value={anotacoes}
                   onChange={(e) => setAnotacoes(e.target.value)}
                   placeholder="Anotações extras da sessão ou história do personagem..."
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs"
+                  className={`w-full rounded-xl border p-3 text-xs ${tema.inputBg}`}
                 />
               </div>
             </div>
@@ -2278,20 +2757,20 @@ export function App() {
           {/* ABA 2: PAINEL DE JOGADORES + CRIADOR/EDITOR DE MONSTROS & NPCs */}
           {abaAtiva === 'JOGADORES' && (
             <div className="space-y-6">
-              {usuario.papel === 'MESTRE' && (
+              {ehMestre && (
                 <form
                   onSubmit={handleSalvarNpcOuMonstro}
-                  className="space-y-3 rounded-2xl border border-red-900/40 bg-zinc-900/50 p-5"
+                  className={`space-y-3 rounded-2xl border p-5 ${tema.cardBg}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h2 className="text-base font-black uppercase tracking-wide text-white">
+                      <h2 className="text-base font-black uppercase tracking-wide text-amber-400">
                         {npcEditandoId
                           ? `Editando Ficha: ${npcNome}`
                           : 'Criador Rápido de Monstros & NPCs'}
                       </h2>
-                      <p className="text-xs text-zinc-400">
-                        Configure PV, Defesa e vários ataques personalizados (ex: 1d20+5, 2d6+3).
+                      <p className="text-xs text-blue-200/80">
+                        Configure PV, Defesa e vários ataques personalizados.
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -2308,7 +2787,7 @@ export function App() {
                         <button
                           type="button"
                           onClick={handleCancelarEdicaoNpc}
-                          className="rounded-lg bg-zinc-800 px-3 py-1 text-xs font-bold text-zinc-300 hover:text-white"
+                          className={`rounded-lg px-3 py-1 text-xs font-bold ${tema.btnSecundario}`}
                         >
                           Cancelar Edição
                         </button>
@@ -2322,13 +2801,13 @@ export function App() {
                       placeholder="Nome (ex: Aberração de Carne)"
                       value={npcNome}
                       onChange={(e) => setNpcNome(e.target.value)}
-                      className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs sm:col-span-2"
+                      className={`rounded-xl border px-3 py-2 text-xs sm:col-span-2 ${tema.inputBg}`}
                       required
                     />
                     <select
                       value={npcTipo}
                       onChange={(e) => setNpcTipo(e.target.value as 'MONSTRO' | 'NPC')}
-                      className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                      className={`rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                     >
                       <option value="MONSTRO">Monstro / Ameaça</option>
                       <option value="NPC">NPC / Aliado</option>
@@ -2337,7 +2816,7 @@ export function App() {
 
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                     {npcEditandoId && (
-                      <div className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5">
+                      <div className={`rounded-xl border px-3 py-1.5 ${tema.subCardBg}`}>
                         <label className="block text-[10px] font-bold uppercase text-red-400">
                           PV Atual
                         </label>
@@ -2349,7 +2828,7 @@ export function App() {
                         />
                       </div>
                     )}
-                    <div className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5">
+                    <div className={`rounded-xl border px-3 py-1.5 ${tema.subCardBg}`}>
                       <label className="block text-[10px] font-bold uppercase text-red-400">
                         PV Máximo
                       </label>
@@ -2360,7 +2839,7 @@ export function App() {
                         className="w-full bg-transparent text-sm font-bold text-white focus:outline-none"
                       />
                     </div>
-                    <div className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5">
+                    <div className={`rounded-xl border px-3 py-1.5 ${tema.subCardBg}`}>
                       <label className="block text-[10px] font-bold uppercase text-amber-400">
                         PE / Energia
                       </label>
@@ -2371,7 +2850,7 @@ export function App() {
                         className="w-full bg-transparent text-sm font-bold text-white focus:outline-none"
                       />
                     </div>
-                    <div className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5">
+                    <div className={`rounded-xl border px-3 py-1.5 ${tema.subCardBg}`}>
                       <label className="block text-[10px] font-bold uppercase text-sky-400">
                         Defesa / CA
                       </label>
@@ -2385,9 +2864,9 @@ export function App() {
                   </div>
 
                   {/* LISTA DE ATAQUES PERSONALIZADOS */}
-                  <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+                  <div className={`space-y-2 rounded-xl border p-3 ${tema.subCardBg}`}>
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
                         Ataques do Monstro / NPC
                       </span>
                       <button
@@ -2402,7 +2881,7 @@ export function App() {
                             },
                           ])
                         }
-                        className="rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-zinc-700"
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${tema.btnSecundario}`}
                       >
                         + Adicionar Ataque
                       </button>
@@ -2421,11 +2900,11 @@ export function App() {
                               )
                             )
                           }
-                          className="col-span-5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
+                          className={`col-span-5 rounded-lg border px-2.5 py-1.5 text-xs ${tema.inputBg}`}
                         />
                         <input
                           type="text"
-                          placeholder="Acerto (ex: 1d20+5)"
+                          placeholder={ehSistemaD20 ? '1d20+5' : '2d6+3'}
                           value={atq.formulaAcerto}
                           onChange={(e) =>
                             setNpcAtaques((prev) =>
@@ -2434,7 +2913,7 @@ export function App() {
                               )
                             )
                           }
-                          className="col-span-3 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-center font-mono text-xs text-white"
+                          className={`col-span-3 rounded-lg border px-2 py-1.5 text-center font-mono text-xs ${tema.inputBg}`}
                         />
                         <input
                           type="text"
@@ -2447,7 +2926,7 @@ export function App() {
                               )
                             )
                           }
-                          className="col-span-3 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-center font-mono text-xs text-white"
+                          className={`col-span-3 rounded-lg border px-2 py-1.5 text-center font-mono text-xs ${tema.inputBg}`}
                         />
                         <button
                           type="button"
@@ -2469,12 +2948,12 @@ export function App() {
                       placeholder="Habilidades, passivas ou notas rápidas..."
                       value={npcNotas}
                       onChange={(e) => setNpcNotas(e.target.value)}
-                      className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                      className={`flex-1 rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                     />
                     <button
                       type="submit"
                       disabled={salvandoNpc}
-                      className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold uppercase text-white hover:bg-red-700 disabled:opacity-50"
+                      className={`rounded-xl px-4 py-2 text-xs uppercase disabled:opacity-50 ${tema.btnPrimario}`}
                     >
                       {salvandoNpc
                         ? 'Salvando...'
@@ -2489,7 +2968,7 @@ export function App() {
               {/* LISTA DE MONSTROS & NPCs EM CENA */}
               {fichasNpcsEMonstros.length > 0 && (
                 <div className="space-y-3">
-                  <h3 className="text-sm font-black uppercase tracking-wider text-red-400">
+                  <h3 className="text-sm font-black uppercase tracking-wider text-amber-400">
                     Monstros & NPCs em Cena ({fichasNpcsEMonstros.length})
                   </h3>
                   <div className="grid gap-3 sm:grid-cols-2">
@@ -2503,9 +2982,7 @@ export function App() {
                         <div
                           key={npc.id || idx}
                           className={`rounded-2xl border p-4 transition ${
-                            ehAlvo
-                              ? 'border-2 border-red-500 bg-red-950/20'
-                              : 'border-red-900/50 bg-zinc-900/60'
+                            ehAlvo ? `border-2 ${tema.bordaDestaque} ${tema.cardBg}` : tema.cardBg
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -2515,13 +2992,13 @@ export function App() {
                                   className={`rounded px-2 py-0.5 text-[10px] font-black uppercase ${
                                     tipoLabel === 'MONSTRO'
                                       ? 'bg-red-950 text-red-400'
-                                      : 'bg-sky-950 text-sky-400'
+                                      : 'bg-blue-950 text-amber-300'
                                   }`}
                                 >
                                   {tipoLabel}
                                 </span>
                                 {dadosNpc.defesaNpc !== undefined && (
-                                  <span className="rounded bg-zinc-950 px-2 py-0.5 text-[10px] font-bold text-zinc-400">
+                                  <span className="rounded bg-black/60 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                                     Defesa {dadosNpc.defesaNpc}
                                   </span>
                                 )}
@@ -2529,27 +3006,26 @@ export function App() {
                               <h4 className="mt-1 text-base font-bold text-white">{npc.nome}</h4>
                             </div>
 
-                            {usuario.papel === 'MESTRE' ? (
+                            {ehMestre ? (
                               <div className="flex gap-1">
                                 <button
                                   type="button"
                                   onClick={() => abrirInspecaoFicha(npc)}
-                                  className="rounded-lg bg-zinc-800 px-2 py-1 text-[10px] font-bold text-zinc-300 hover:text-white"
+                                  className={`rounded-lg px-2 py-1 text-[10px] font-bold ${tema.btnSecundario}`}
                                 >
                                   Ver
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleIniciarEdicaoNpc(npc)}
-                                  className="rounded-lg bg-amber-950/60 px-2 py-1 text-[10px] font-bold text-amber-400 hover:bg-amber-900/60"
+                                  className="rounded-lg bg-amber-500/20 px-2 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/30"
                                 >
                                   Editar
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleExcluirEntidade(npc)}
-                                  className="rounded-lg bg-red-950/60 px-2 py-1 text-[10px] font-bold text-red-400 hover:bg-red-900/60"
-                                  title="Excluir da mesa"
+                                  className="rounded-lg bg-red-950/70 px-2 py-1 text-[10px] font-bold text-red-400 hover:bg-red-900/70"
                                 >
                                   Excluir
                                 </button>
@@ -2561,10 +3037,8 @@ export function App() {
                                   onClick={() =>
                                     setAlvoSelecionadoId(ehAlvo ? null : npc.id!)
                                   }
-                                  className={`rounded-lg px-2.5 py-1 text-[11px] font-black uppercase ${
-                                    ehAlvo
-                                      ? 'bg-red-600 text-white'
-                                      : 'bg-zinc-800 text-zinc-200 hover:bg-red-600 hover:text-white'
+                                  className={`rounded-lg px-2.5 py-1 text-[11px] uppercase ${
+                                    ehAlvo ? tema.btnPrimario : tema.btnSecundario
                                   }`}
                                 >
                                   {ehAlvo ? 'Alvo Selecionado ✓' : 'Selecionar Alvo'}
@@ -2573,7 +3047,9 @@ export function App() {
                             )}
                           </div>
 
-                          <div className="mt-3 flex items-center justify-between rounded-xl bg-zinc-950 p-2.5">
+                          <div
+                            className={`mt-3 flex items-center justify-between rounded-xl border p-2.5 ${tema.subCardBg}`}
+                          >
                             <div>
                               <span className="block text-[10px] font-bold text-red-400">
                                 VIDA (PV)
@@ -2583,26 +3059,26 @@ export function App() {
                               </strong>
                             </div>
 
-                            {usuario.papel === 'MESTRE' && (
+                            {ehMestre && (
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
                                   onClick={() => handleAlterarPvEntidade(npcRaw, -5)}
-                                  className="rounded bg-red-950/60 px-2 py-1 text-xs font-bold text-red-400 hover:bg-red-900/60"
+                                  className="rounded bg-red-950/70 px-2 py-1 text-xs font-bold text-red-400 hover:bg-red-900/70"
                                 >
                                   -5
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleAlterarPvEntidade(npcRaw, -1)}
-                                  className="rounded bg-zinc-800 px-2 py-1 text-xs font-bold text-white hover:bg-zinc-700"
+                                  className="rounded bg-blue-950 px-2 py-1 text-xs font-bold text-white hover:bg-blue-900"
                                 >
                                   -1
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleAlterarPvEntidade(npcRaw, 1)}
-                                  className="rounded bg-zinc-800 px-2 py-1 text-xs font-bold text-white hover:bg-zinc-700"
+                                  className="rounded bg-blue-950 px-2 py-1 text-xs font-bold text-white hover:bg-blue-900"
                                 >
                                   +1
                                 </button>
@@ -2615,15 +3091,15 @@ export function App() {
                               {dadosNpc.ataquesNpc.map((atq, aIdx) => (
                                 <div
                                   key={aIdx}
-                                  className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/90 px-2.5 py-1.5 text-xs"
+                                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${tema.subCardBg}`}
                                 >
                                   <div>
                                     <span className="font-bold text-white">{atq.nome}</span>
-                                    <span className="ml-1.5 font-mono text-[11px] text-zinc-400">
+                                    <span className="ml-1.5 font-mono text-[11px] text-amber-200/80">
                                       ({atq.formulaAcerto} | Dano {atq.dano})
                                     </span>
                                   </div>
-                                  {usuario.papel === 'MESTRE' && (
+                                  {ehMestre && (
                                     <div className="flex gap-1">
                                       <button
                                         type="button"
@@ -2634,7 +3110,7 @@ export function App() {
                                             atq.formulaAcerto
                                           )
                                         }
-                                        className="rounded bg-red-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-red-700"
+                                        className={`rounded px-2 py-1 text-[10px] ${tema.btnPrimario}`}
                                       >
                                         Acerto
                                       </button>
@@ -2648,7 +3124,7 @@ export function App() {
                                               atq.dano
                                             )
                                           }
-                                          className="rounded bg-amber-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-amber-700"
+                                          className="rounded bg-red-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-red-700"
                                         >
                                           Dano
                                         </button>
@@ -2669,18 +3145,16 @@ export function App() {
               {/* LISTA DE FICHAS DOS JOGADORES */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-bold">
-                    {usuario.papel === 'MESTRE'
-                      ? 'Fichas dos Jogadores'
-                      : 'Personagens na Mesa'}
+                  <h2 className="text-lg font-bold text-white">
+                    {ehMestre ? 'Fichas dos Jogadores' : 'Personagens na Mesa'}
                   </h2>
-                  <span className="text-xs text-zinc-400">
+                  <span className="text-xs text-amber-300/80">
                     {fichasJogadores.length} jogador(es)
                   </span>
                 </div>
 
                 {fichasJogadores.length === 0 ? (
-                  <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-8 text-center text-sm text-zinc-400">
+                  <div className={`rounded-2xl border p-8 text-center text-sm text-zinc-400 ${tema.cardBg}`}>
                     Nenhum jogador salvou a ficha nesta campanha ainda.
                   </div>
                 ) : (
@@ -2694,26 +3168,24 @@ export function App() {
                       return (
                         <div
                           key={p.id || index}
-                          onClick={() => usuario.papel === 'MESTRE' && abrirInspecaoFicha(p)}
-                          className={`rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 transition ${
-                            usuario.papel === 'MESTRE'
-                              ? 'cursor-pointer hover:border-red-600 hover:bg-zinc-900'
-                              : ''
+                          onClick={() => ehMestre && abrirInspecaoFicha(p)}
+                          className={`rounded-2xl border p-4 transition ${tema.cardBg} ${
+                            ehMestre ? 'cursor-pointer hover:border-amber-400' : ''
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <h3 className="text-base font-bold text-white">{p.nome}</h3>
-                              <p className="text-xs text-zinc-400">
+                              <p className="text-xs text-zinc-300">
                                 Jogador:{' '}
-                                <strong className="text-zinc-200">{dadosCard.jogadorNome}</strong>
+                                <strong className="text-amber-300">{dadosCard.jogadorNome}</strong>
                                 {dadosCard.classeOuArquetipo
                                   ? ` • ${dadosCard.classeOuArquetipo}`
                                   : ''}
                                 {dadosCard.nivel ? ` (${dadosCard.nivel})` : ''}
                               </p>
                             </div>
-                            {usuario.papel === 'MESTRE' && (
+                            {ehMestre && (
                               <div
                                 className="flex gap-1"
                                 onClick={(e) => e.stopPropagation()}
@@ -2721,14 +3193,14 @@ export function App() {
                                 <button
                                   type="button"
                                   onClick={() => abrirInspecaoFicha(p)}
-                                  className="rounded-lg bg-red-600/20 px-2.5 py-1 text-[11px] font-bold text-red-400 hover:bg-red-600/30"
+                                  className={`rounded-lg px-2.5 py-1 text-[11px] uppercase ${tema.btnPrimario}`}
                                 >
                                   Abrir
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleExcluirEntidade(p)}
-                                  className="rounded-lg bg-zinc-950 px-2 py-1 text-[11px] font-bold text-zinc-400 hover:text-red-400"
+                                  className="rounded-lg bg-red-950/70 px-2 py-1 text-[11px] font-bold text-red-400 hover:bg-red-900/70"
                                   title="Excluir ficha do jogador"
                                 >
                                   Excluir
@@ -2738,19 +3210,19 @@ export function App() {
                           </div>
 
                           <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-                            <div className="rounded-lg bg-zinc-950 p-2">
+                            <div className={`rounded-lg border p-2 ${tema.subCardBg}`}>
                               <span className="block text-[10px] text-red-400">PV</span>
                               <strong>
                                 {p.pvAtual}/{p.pvMax}
                               </strong>
                             </div>
-                            <div className="rounded-lg bg-zinc-950 p-2">
+                            <div className={`rounded-lg border p-2 ${tema.subCardBg}`}>
                               <span className="block text-[10px] text-amber-400">PE</span>
                               <strong>
                                 {peCardAtual}/{peCardMax}
                               </strong>
                             </div>
-                            <div className="rounded-lg bg-zinc-950 p-2">
+                            <div className={`rounded-lg border p-2 ${tema.subCardBg}`}>
                               <span className="block text-[10px] text-sky-400">SAN</span>
                               <strong>
                                 {dadosCard.sanAtual}/{dadosCard.sanMax}
@@ -2768,9 +3240,9 @@ export function App() {
 
           {/* ABA 3: PISTAS */}
           {abaAtiva === 'PISTAS' && (
-            <div className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5">
+            <div className={`space-y-4 rounded-2xl border p-5 ${tema.cardBg}`}>
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-bold">Mural de Pistas</h2>
+                <h2 className="text-lg font-bold text-amber-400">Mural de Pistas</h2>
                 {feedbackPista && (
                   <span
                     className={`text-xs font-semibold ${
@@ -2782,14 +3254,14 @@ export function App() {
                 )}
               </div>
 
-              {usuario.papel === 'MESTRE' && (
+              {ehMestre && (
                 <form onSubmit={handleAdicionarPista} className="flex flex-wrap gap-2">
                   <input
                     type="text"
                     placeholder="Título da pista"
                     value={novaPistaTitulo}
                     onChange={(e) => setNovaPistaTitulo(e.target.value)}
-                    className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                    className={`flex-1 rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                     required
                   />
                   <input
@@ -2797,12 +3269,12 @@ export function App() {
                     placeholder="Descrição"
                     value={novaPistaDesc}
                     onChange={(e) => setNovaPistaDesc(e.target.value)}
-                    className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                    className={`flex-1 rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                   />
                   <button
                     type="submit"
                     disabled={salvandoPista}
-                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold hover:bg-red-700 disabled:opacity-50"
+                    className={`rounded-xl px-4 py-2 text-xs uppercase disabled:opacity-50 ${tema.btnPrimario}`}
                   >
                     {salvandoPista ? 'Salvando...' : 'Adicionar Pista'}
                   </button>
@@ -2810,7 +3282,7 @@ export function App() {
               )}
 
               {pistas.length === 0 ? (
-                <p className="py-4 text-center text-xs text-zinc-500">
+                <p className="py-4 text-center text-xs text-zinc-400">
                   Nenhuma pista revelada nesta campanha ainda.
                 </p>
               ) : (
@@ -2818,11 +3290,11 @@ export function App() {
                   {pistas.map((pista, idx) => (
                     <div
                       key={pista.id || idx}
-                      className="rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                      className={`rounded-xl border p-3 ${tema.subCardBg}`}
                     >
-                      <h4 className="text-sm font-bold text-white">{pista.titulo}</h4>
+                      <h4 className="text-sm font-bold text-amber-300">{pista.titulo}</h4>
                       {pista.descricao && (
-                        <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-400">
+                        <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-200">
                           {pista.descricao}
                         </p>
                       )}
@@ -2835,9 +3307,9 @@ export function App() {
 
           {/* ABA 4: COMPÊNDIO */}
           {abaAtiva === 'COMPENDIO' && (
-            <div className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5">
+            <div className={`space-y-4 rounded-2xl border p-5 ${tema.cardBg}`}>
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-bold">Compêndio da Campanha</h2>
+                <h2 className="text-lg font-bold text-amber-400">Compêndio da Campanha</h2>
                 {feedbackComp && (
                   <span
                     className={`text-xs font-semibold ${
@@ -2849,14 +3321,14 @@ export function App() {
                 )}
               </div>
 
-              {usuario.papel === 'MESTRE' && (
+              {ehMestre && (
                 <form onSubmit={handleSalvarCompendio} className="flex flex-wrap gap-2">
                   <input
                     type="text"
                     placeholder="Título / Regra / Item"
                     value={novoCompTitulo}
                     onChange={(e) => setNovoCompTitulo(e.target.value)}
-                    className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                    className={`flex-1 rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                     required
                   />
                   <input
@@ -2864,12 +3336,12 @@ export function App() {
                     placeholder="Conteúdo"
                     value={novoCompDesc}
                     onChange={(e) => setNovoCompDesc(e.target.value)}
-                    className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs"
+                    className={`flex-1 rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                   />
                   <button
                     type="submit"
                     disabled={salvandoComp}
-                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold hover:bg-red-700 disabled:opacity-50"
+                    className={`rounded-xl px-4 py-2 text-xs uppercase disabled:opacity-50 ${tema.btnPrimario}`}
                   >
                     {salvandoComp ? 'Salvando...' : 'Salvar no Compêndio'}
                   </button>
@@ -2877,7 +3349,7 @@ export function App() {
               )}
 
               {compendio.length === 0 ? (
-                <p className="py-4 text-center text-xs text-zinc-500">
+                <p className="py-4 text-center text-xs text-zinc-400">
                   Nenhum registro no compêndio ainda.
                 </p>
               ) : (
@@ -2885,11 +3357,11 @@ export function App() {
                   {compendio.map((item, idx) => (
                     <div
                       key={item.id || idx}
-                      className="rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                      className={`rounded-xl border p-3 ${tema.subCardBg}`}
                     >
-                      <h4 className="text-sm font-bold text-white">{item.titulo}</h4>
+                      <h4 className="text-sm font-bold text-amber-300">{item.titulo}</h4>
                       {item.descricao && (
-                        <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-400">
+                        <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-200">
                           {item.descricao}
                         </p>
                       )}
@@ -2903,11 +3375,11 @@ export function App() {
 
         {/* COLUNA LATERAL DIREITA: ROLADOR LIVRE + ROLAGENS AO VIVO + LIMPAR HISTÓRICO */}
         <aside className="space-y-4 lg:col-span-4">
-          <div className="sticky top-20 space-y-4 rounded-2xl border border-red-900/40 bg-zinc-900/60 p-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+          <div className={`sticky top-20 space-y-4 rounded-2xl border p-4 shadow-xl ${tema.cardBg}`}>
+            <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2">
               <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
-                <h2 className="text-sm font-black uppercase tracking-wider text-white">
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                <h2 className="text-sm font-black uppercase tracking-wider text-amber-300">
                   Rolagens Ao Vivo
                 </h2>
               </div>
@@ -2916,7 +3388,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={handleLimparHistoricoRolagens}
-                  className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[10px] font-bold uppercase text-zinc-300 hover:border-red-500 hover:text-red-400"
+                  className={`rounded-lg px-2.5 py-1 text-[10px] font-bold uppercase ${tema.btnSecundario}`}
                 >
                   Limpar Histórico
                 </button>
@@ -2926,9 +3398,9 @@ export function App() {
             {/* ROLADOR LIVRE DE DADOS */}
             <form
               onSubmit={rolarDadoPersonalizado}
-              className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/90 p-3"
+              className={`space-y-2 rounded-xl border p-3 ${tema.subCardBg}`}
             >
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-300/80">
                 Rolar Dados Rápidos (Dano / Teste)
               </span>
               <div className="grid grid-cols-3 gap-1.5">
@@ -2939,12 +3411,12 @@ export function App() {
                   value={qtdDadoCustom}
                   onChange={(e) => setQtdDadoCustom(Number(e.target.value))}
                   title="Quantidade de dados"
-                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-center text-xs font-bold text-white"
+                  className={`rounded-lg border px-2 py-1.5 text-center text-xs font-bold ${tema.inputBg}`}
                 />
                 <select
                   value={facesDadoCustom}
                   onChange={(e) => setFacesDadoCustom(Number(e.target.value))}
-                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-center text-xs font-bold text-white"
+                  className={`rounded-lg border px-2 py-1.5 text-center text-xs font-bold ${tema.inputBg}`}
                 >
                   <option value={4}>d4</option>
                   <option value={6}>d6</option>
@@ -2960,7 +3432,7 @@ export function App() {
                   onChange={(e) => setBonusDadoCustom(Number(e.target.value))}
                   placeholder="+Bônus"
                   title="Bônus fixo"
-                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-center text-xs font-bold text-white"
+                  className={`rounded-lg border px-2 py-1.5 text-center text-xs font-bold ${tema.inputBg}`}
                 />
               </div>
               <div className="flex gap-1.5">
@@ -2969,11 +3441,11 @@ export function App() {
                   placeholder="Motivo (ex: Dano Espada)"
                   value={rotuloDadoCustom}
                   onChange={(e) => setRotuloDadoCustom(e.target.value)}
-                  className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
+                  className={`flex-1 rounded-lg border px-2.5 py-1.5 text-xs ${tema.inputBg}`}
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700"
+                  className={`rounded-lg px-3 py-1.5 text-xs uppercase ${tema.btnPrimario}`}
                 >
                   Rolar
                 </button>
@@ -2983,7 +3455,7 @@ export function App() {
             {/* LISTA DE ROLAGENS (MAIS RECENTE NO TOPO) */}
             <div className="max-h-[55vh] space-y-2.5 overflow-y-auto pr-1">
               {rolagens.length === 0 ? (
-                <p className="py-6 text-center text-xs text-zinc-500">
+                <p className="py-6 text-center text-xs text-zinc-400">
                   Nenhuma rolagem registrada ainda.
                 </p>
               ) : (
@@ -2991,21 +3463,21 @@ export function App() {
                   <div
                     key={r.id || idx}
                     className={`rounded-xl border p-3 ${
-                      idx === 0
-                        ? 'border-red-500/70 bg-red-950/20 shadow-md'
-                        : 'border-zinc-800 bg-zinc-950/80'
+                      idx === 0 ? `border-2 ${tema.bordaDestaque} ${tema.subCardBg}` : tema.subCardBg
                     }`}
                   >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-white">{r.autor}</span>
                       {idx === 0 && (
-                        <span className="rounded bg-red-600 px-1.5 py-0.5 text-[9px] font-black uppercase text-white">
+                        <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[9px] font-black uppercase text-black">
                           Última
                         </span>
                       )}
                     </div>
-                    <p className="mt-0.5 text-[11px] text-zinc-400">{r.descricao}</p>
-                    <p className="mt-1 font-mono text-base font-black text-red-400">{r.resultado}</p>
+                    <p className="mt-0.5 text-[11px] text-zinc-300">{r.descricao}</p>
+                    <p className="mt-1 font-mono text-base font-black text-amber-400">
+                      {r.resultado}
+                    </p>
                   </div>
                 ))
               )}
@@ -3021,13 +3493,18 @@ export function App() {
           const dados = extrairDadosFicha(pRaw);
           const peInspAtual = Number(pRaw.recursoAtual ?? fichaInspecionada.peAtual ?? 0);
           const peInspMax = Number(pRaw.recursoMax ?? fichaInspecionada.peMax ?? 0);
+
           const entradasAtributos = ehSistemaD20
             ? Object.entries(dados.atributos)
             : Object.entries(dados.atributos2d6 || {}).map(([k, v]) => [
                 LABELS_ATRIBUTOS_2D6[k as ChaveAtributo2D6] || k,
                 v,
               ]);
-          const entradasPericias = Object.entries(dados.pericias);
+
+          // Filtra rigorosamente as perícias conforme o sistema da campanha (2D6 vs D20)
+          const entradasPericias = ehSistemaD20
+            ? Object.entries(dados.pericias)
+            : PERICIAS_2D6.map((nome) => [nome, Number(dados.pericias[nome] ?? 0)] as [string, number]);
 
           return (
             <div
@@ -3036,22 +3513,27 @@ export function App() {
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-red-800/50 bg-zinc-950 p-6 text-zinc-100 shadow-2xl"
+                className={`max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border-2 border-amber-400/60 p-6 text-amber-50 shadow-2xl ${
+                  ehMestre ? 'bg-[#071129]' : 'bg-[#0b0b0b]'
+                }`}
               >
-                <div className="mb-4 flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div className="mb-4 flex items-center justify-between border-b border-blue-900/70 pb-3">
                   <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-red-500">
-                      Visão do Mestre — Ficha Completa
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
+                      Visão do Mestre — Ficha Completa ({ehSistemaD20 ? 'Sistema D20' : 'Sistema 2D6 • A Última Evidência'})
                     </span>
                     <h2 className="text-xl font-black text-white">{fichaInspecionada.nome}</h2>
-                    <p className="text-xs text-zinc-400">
-                      Criador / Jogador: <strong className="text-zinc-200">{dados.jogadorNome}</strong>
-                      {dados.classeOuArquetipo ? ` • Classe/Ocupação: ${dados.classeOuArquetipo}` : ''}
-                      {dados.trilha ? ` • Trilha: ${dados.trilha}` : ''}
-                      {dados.nivel ? ` • Nível: ${dados.nivel}` : ''}
+                    <p className="text-xs text-zinc-300">
+                      Criador / Jogador:{' '}
+                      <strong className="text-amber-300">{dados.jogadorNome}</strong>
+                      {dados.classeOuArquetipo
+                        ? ` • Classe/Ocupação: ${dados.classeOuArquetipo}`
+                        : ''}
+                      {ehSistemaD20 && dados.trilha ? ` • Trilha: ${dados.trilha}` : ''}
+                      {ehSistemaD20 && dados.nivel ? ` • Nível: ${dados.nivel}` : ''}
                     </p>
-                    {(dados.genese || dados.modificacoes) && (
-                      <p className="mt-0.5 text-xs text-zinc-400">
+                    {ehSistemaD20 && (dados.genese || dados.modificacoes) && (
+                      <p className="mt-0.5 text-xs text-zinc-300">
                         {dados.genese ? `Gênese: ${dados.genese}` : ''}
                         {dados.genese && dados.modificacoes ? ' • ' : ''}
                         {dados.modificacoes ? `Modificações: ${dados.modificacoes}` : ''}
@@ -3064,14 +3546,14 @@ export function App() {
                       onClick={() => {
                         handleExcluirEntidade(fichaInspecionada);
                       }}
-                      className="rounded-lg bg-red-950/70 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-900/70"
+                      className="rounded-lg bg-red-950/80 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-900/80"
                     >
                       Excluir Ficha
                     </button>
                     <button
                       type="button"
                       onClick={fecharInspecaoFicha}
-                      className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-300 hover:text-white"
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${tema.btnSecundario}`}
                     >
                       Fechar ✕
                     </button>
@@ -3080,32 +3562,32 @@ export function App() {
 
                 <div className="space-y-4">
                   <div className="grid grid-cols-3 gap-3 text-center">
-                    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                    <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
                       <span className="text-xs font-bold text-red-400">PONTOS VIDA (PV)</span>
-                      <p className="text-lg font-black">
+                      <p className="text-lg font-black text-white">
                         {fichaInspecionada.pvAtual} / {fichaInspecionada.pvMax}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                    <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
                       <span className="text-xs font-bold text-amber-400">PONTOS ESFORÇO (PE)</span>
-                      <p className="text-lg font-black">
+                      <p className="text-lg font-black text-white">
                         {peInspAtual} / {peInspMax}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+                    <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
                       <span className="text-xs font-bold text-sky-400">SANIDADE (SAN)</span>
-                      <p className="text-lg font-black">
+                      <p className="text-lg font-black text-white">
                         {dados.sanAtual} / {dados.sanMax}
                       </p>
                     </div>
                   </div>
 
                   <div>
-                    <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">ATRIBUTOS</h4>
+                    <h4 className="mb-2 text-xs font-bold uppercase text-amber-400">ATRIBUTOS</h4>
                     <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
                       {entradasAtributos.map(([k, v]) => (
-                        <div key={k} className="rounded-xl border border-zinc-800 bg-zinc-900 p-2">
-                          <span className="block text-[10px] font-bold uppercase text-zinc-400">
+                        <div key={k} className={`rounded-xl border p-2 ${tema.subCardBg}`}>
+                          <span className="block text-[10px] font-bold uppercase text-amber-300">
                             {k}
                           </span>
                           <span className="text-base font-black text-white">{String(v)}</span>
@@ -3115,18 +3597,18 @@ export function App() {
                   </div>
 
                   <div>
-                    <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">Perícias</h4>
+                    <h4 className="mb-2 text-xs font-bold uppercase text-amber-400">Perícias</h4>
                     {entradasPericias.length === 0 ? (
-                      <p className="text-xs text-zinc-500">Nenhuma perícia preenchida ainda.</p>
+                      <p className="text-xs text-zinc-400">Nenhuma perícia preenchida ainda.</p>
                     ) : (
                       <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                         {entradasPericias.map(([k, v]) => (
                           <div
                             key={k}
-                            className="flex justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs"
+                            className={`flex justify-between rounded-lg border px-2.5 py-1 text-xs ${tema.subCardBg}`}
                           >
-                            <span className="truncate text-zinc-300">{k}</span>
-                            <strong className="ml-2 text-red-400">
+                            <span className="truncate text-zinc-200">{k}</span>
+                            <strong className="ml-2 text-amber-400">
                               {Number(v) >= 0 ? `+${v}` : String(v)}
                             </strong>
                           </div>
@@ -3135,76 +3617,80 @@ export function App() {
                     )}
                   </div>
 
-                  {dados.magias2d6 && (
-                    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                      <h4 className="mb-1 text-[11px] font-black uppercase text-purple-400">
+                  {!ehSistemaD20 && dados.magias2d6 && (
+                    <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
+                      <h4 className="mb-1 text-[11px] font-black uppercase text-amber-400">
                         MAGIAS & RITUAIS
                       </h4>
                       <p className="whitespace-pre-wrap text-xs text-zinc-200">{dados.magias2d6}</p>
                     </div>
                   )}
 
-                  {(dados.proficiencias || dados.passiva || dados.habilidades || dados.poderes) && (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {dados.proficiencias && (
-                        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                          <h4 className="mb-1 text-[11px] font-black uppercase text-zinc-400">
-                            PROFICIÊNCIAS
-                          </h4>
-                          <p className="whitespace-pre-wrap text-xs text-zinc-200">
-                            {dados.proficiencias}
-                          </p>
-                        </div>
-                      )}
-                      {dados.passiva && (
-                        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                          <h4 className="mb-1 text-[11px] font-black uppercase text-zinc-400">
-                            PASSIVA
-                          </h4>
-                          <p className="whitespace-pre-wrap text-xs text-zinc-200">
-                            {dados.passiva}
-                          </p>
-                        </div>
-                      )}
-                      {dados.habilidades && (
-                        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                          <h4 className="mb-1 text-[11px] font-black uppercase text-zinc-400">
-                            HABILIDADES
-                          </h4>
-                          <p className="whitespace-pre-wrap text-xs text-zinc-200">
-                            {dados.habilidades}
-                          </p>
-                        </div>
-                      )}
-                      {dados.poderes && (
-                        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-                          <h4 className="mb-1 text-[11px] font-black uppercase text-zinc-400">
-                            PODERES
-                          </h4>
-                          <p className="whitespace-pre-wrap text-xs text-zinc-200">
-                            {dados.poderes}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  {ehSistemaD20 &&
+                    (dados.proficiencias ||
+                      dados.passiva ||
+                      dados.habilidades ||
+                      dados.poderes) && (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {dados.proficiencias && (
+                          <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
+                            <h4 className="mb-1 text-[11px] font-black uppercase text-amber-400">
+                              PROFICIÊNCIAS
+                            </h4>
+                            <p className="whitespace-pre-wrap text-xs text-zinc-200">
+                              {dados.proficiencias}
+                            </p>
+                          </div>
+                        )}
+                        {dados.passiva && (
+                          <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
+                            <h4 className="mb-1 text-[11px] font-black uppercase text-amber-400">
+                              PASSIVA
+                            </h4>
+                            <p className="whitespace-pre-wrap text-xs text-zinc-200">
+                              {dados.passiva}
+                            </p>
+                          </div>
+                        )}
+                        {dados.habilidades && (
+                          <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
+                            <h4 className="mb-1 text-[11px] font-black uppercase text-amber-400">
+                              HABILIDADES
+                            </h4>
+                            <p className="whitespace-pre-wrap text-xs text-zinc-200">
+                              {dados.habilidades}
+                            </p>
+                          </div>
+                        )}
+                        {dados.poderes && (
+                          <div className={`rounded-xl border p-3 ${tema.subCardBg}`}>
+                            <h4 className="mb-1 text-[11px] font-black uppercase text-amber-400">
+                              PODERES
+                            </h4>
+                            <p className="whitespace-pre-wrap text-xs text-zinc-200">
+                              {dados.poderes}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                   <div>
-                    <h4 className="mb-2 text-xs font-bold uppercase text-zinc-400">
+                    <h4 className="mb-2 text-xs font-bold uppercase text-amber-400">
                       INVENTÁRIO & EQUIPAMENTOS
                     </h4>
                     {dados.equipamentos.length === 0 ? (
-                      <p className="text-xs text-zinc-500">Nenhum item equipado.</p>
+                      <p className="text-xs text-zinc-400">Nenhum item equipado.</p>
                     ) : (
                       <div className="space-y-1.5">
                         {dados.equipamentos.map((item, i) => (
                           <div
                             key={i}
-                            className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs"
+                            className={`rounded-lg border px-3 py-2 text-xs ${tema.subCardBg}`}
                           >
                             <strong className="text-white">- {item.nome}</strong>
                             {item.detalhes && (
-                              <span className="ml-2 text-zinc-400">— {item.detalhes}</span>
+                              <span className="ml-2 text-zinc-300">— {item.detalhes}</span>
                             )}
                           </div>
                         ))}
@@ -3214,10 +3700,12 @@ export function App() {
 
                   {dados.anotacoes && (
                     <div>
-                      <h4 className="mb-1 text-xs font-bold uppercase text-zinc-400">
+                      <h4 className="mb-1 text-xs font-bold uppercase text-amber-400">
                         Anotações Gerais
                       </h4>
-                      <p className="whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">
+                      <p
+                        className={`whitespace-pre-wrap rounded-xl border p-3 text-xs text-zinc-200 ${tema.subCardBg}`}
+                      >
                         {dados.anotacoes}
                       </p>
                     </div>
