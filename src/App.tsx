@@ -481,6 +481,9 @@ export function App() {
   const [salvandoNpc, setSalvandoNpc] = useState(false);
   const [feedbackNpc, setFeedbackNpc] = useState('');
 
+  // Alvo Jogador selecionado por cada Monstro / NPC (mapa: idDoNpcOuIndice -> chaveDoJogador)
+  const [alvosPorEntidadeMestre, setAlvosPorEntidadeMestre] = useState<Record<string, string>>({});
+
   // Alvo Selecionado pelo Jogador para Atacar
   const [alvoSelecionadoId, setAlvoSelecionadoId] = useState<number | null>(null);
   const [periciaAtaqueJogador, setPericiaAtaqueJogador] = useState<string>('Luta');
@@ -589,6 +592,7 @@ export function App() {
     corteRolagensIdRef.current = 0;
     ultimaRolagemIdRef.current = null;
     setAlvoSelecionadoId(null);
+    setAlvosPorEntidadeMestre({});
     fecharInspecaoFicha();
     setFichaId(undefined);
     setNomePersonagem('');
@@ -840,7 +844,7 @@ export function App() {
     }
   };
 
-  // Salvar Ficha do Jogador (enviando somente as perícias do sistema da campanha)
+  // Salvar Ficha do Jogador
   const handleSalvarFicha = async () => {
     if (!campanha || !usuario) return;
     setSalvandoFicha(true);
@@ -961,7 +965,7 @@ export function App() {
     ]);
   };
 
-  // Criar ou Atualizar Monstro / NPC com múltiplos ataques
+  // Criar ou Atualizar Monstro / NPC com múltiplos ataques ou ações de auxílio
   const handleSalvarNpcOuMonstro = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!campanha || !usuario || !npcNome.trim()) return;
@@ -971,8 +975,9 @@ export function App() {
       const ataquesValidos = npcAtaques
         .filter((a) => a.nome.trim() || a.formulaAcerto.trim())
         .map((a, i) => ({
-          nome: a.nome.trim() || `Ataque ${i + 1}`,
-          formulaAcerto: a.formulaAcerto.trim() || '1d20+0',
+          nome: a.nome.trim() || (npcTipo === 'NPC' ? `Auxílio ${i + 1}` : `Ataque ${i + 1}`),
+          formulaAcerto:
+            a.formulaAcerto.trim() || (campanha.sistemaBase === 'SOMA_2D6' ? '2d6+2' : '1d20+2'),
           dano: a.dano.trim() || '1d6',
         }));
 
@@ -984,7 +989,7 @@ export function App() {
         classeOuArquetipo:
           npcTipo === 'MONSTRO'
             ? `Ameaça • Defesa ${npcDefesa}`
-            : `NPC • Defesa ${npcDefesa}`,
+            : `NPC Aliado • Defesa ${npcDefesa}`,
         sanAtual: 0,
         sanMax: 0,
         atributos: { FOR: 1, VIG: 1, AGI: 1, INT: 1, DOM: 1 },
@@ -996,7 +1001,7 @@ export function App() {
         ),
         equipamentos: ataquesValidos.map((a) => ({
           nome: `${a.nome} (${a.formulaAcerto})`,
-          detalhes: `Dano: ${a.dano}`,
+          detalhes: npcTipo === 'NPC' ? `Cura / Efeito: ${a.dano}` : `Dano: ${a.dano}`,
         })),
         anotacoes: npcNotas.trim(),
         ataquesNpc: ataquesValidos,
@@ -1037,7 +1042,7 @@ export function App() {
     }
   };
 
-  // Ajustar PV rápido de qualquer ficha
+  // Ajustar PV rápido de qualquer ficha (suporta dano negativo e cura positiva)
   const handleAlterarPvEntidade = async (
     p: PersonagemDTO & Record<string, unknown>,
     delta: number
@@ -1049,7 +1054,11 @@ export function App() {
       pvAtual: novoPv,
     };
     setPersonagens((prev) =>
-      prev.map((item) => (item.id === p.id ? ({ ...item, pvAtual: novoPv } as PersonagemDTO) : item))
+      prev.map((item) =>
+        (item.id !== undefined ? item.id === p.id : item.nome === p.nome)
+          ? ({ ...item, pvAtual: novoPv } as PersonagemDTO)
+          : item
+      )
     );
     try {
       await mesaApi.salvarPersonagem(campanha.id, atualizado as unknown as PersonagemDTO);
@@ -1303,7 +1312,7 @@ export function App() {
         bordaDestaque: 'border-amber-500/50',
       };
 
-  // Ornamentos nos 4 cantos da tela conforme o papel (Mestre = Azul & Dourado | Jogador = Preto & Dourado)
+  // Ornamentos nos 4 cantos da tela conforme o papel
   const OrnamentosCantos = () => (
     <>
       <div
@@ -2622,7 +2631,7 @@ export function App() {
                 </div>
               )}
 
-              {/* SEÇÕES ESPECÍFICAS DA FICHA D20: PROFICIÊNCIAS, HABILIDADES, PASSIVA, PODERES */}
+              {/* SEÇÕES ESPECÍFICAS DA FICHA D20 */}
               {ehSistemaD20 && (
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
@@ -2770,7 +2779,9 @@ export function App() {
                           : 'Criador Rápido de Monstros & NPCs'}
                       </h2>
                       <p className="text-xs text-blue-200/80">
-                        Configure PV, Defesa e vários ataques personalizados.
+                        {npcTipo === 'NPC'
+                          ? 'Configure perícias de auxílio (ex: Medicina, Apoio) e dados de cura para ajudar os jogadores.'
+                          : 'Configure PV, Defesa e vários ataques para enfrentar os jogadores.'}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -2798,7 +2809,11 @@ export function App() {
                   <div className="grid gap-2.5 sm:grid-cols-3">
                     <input
                       type="text"
-                      placeholder="Nome (ex: Aberração de Carne)"
+                      placeholder={
+                        npcTipo === 'NPC'
+                          ? 'Nome do NPC (ex: Dra. Helena - Médica)'
+                          : 'Nome do Monstro (ex: Aberração de Carne)'
+                      }
                       value={npcNome}
                       onChange={(e) => setNpcNome(e.target.value)}
                       className={`rounded-xl border px-3 py-2 text-xs sm:col-span-2 ${tema.inputBg}`}
@@ -2810,7 +2825,7 @@ export function App() {
                       className={`rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
                     >
                       <option value="MONSTRO">Monstro / Ameaça</option>
-                      <option value="NPC">NPC / Aliado</option>
+                      <option value="NPC">NPC / Aliado (Auxílio & Cura)</option>
                     </select>
                   </div>
 
@@ -2863,11 +2878,13 @@ export function App() {
                     </div>
                   </div>
 
-                  {/* LISTA DE ATAQUES PERSONALIZADOS */}
+                  {/* LISTA DE ATAQUES OU AÇÕES DE AUXÍLIO PERSONALIZADAS */}
                   <div className={`space-y-2 rounded-xl border p-3 ${tema.subCardBg}`}>
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                        Ataques do Monstro / NPC
+                        {npcTipo === 'NPC'
+                          ? 'Ações de Auxílio & Testes do NPC (ex: Medicina, Apoio)'
+                          : 'Ataques do Monstro'}
                       </span>
                       <button
                         type="button"
@@ -2875,7 +2892,10 @@ export function App() {
                           setNpcAtaques((prev) => [
                             ...prev,
                             {
-                              nome: `Ataque ${prev.length + 1}`,
+                              nome:
+                                npcTipo === 'NPC'
+                                  ? `Auxílio ${prev.length + 1}`
+                                  : `Ataque ${prev.length + 1}`,
                               formulaAcerto: ehSistemaD20 ? '1d20+3' : '2d6+2',
                               dano: '1d6+2',
                             },
@@ -2883,7 +2903,7 @@ export function App() {
                         }
                         className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${tema.btnSecundario}`}
                       >
-                        + Adicionar Ataque
+                        {npcTipo === 'NPC' ? '+ Adicionar Auxílio' : '+ Adicionar Ataque'}
                       </button>
                     </div>
 
@@ -2891,7 +2911,11 @@ export function App() {
                       <div key={idx} className="grid grid-cols-12 gap-1.5">
                         <input
                           type="text"
-                          placeholder={`Ataque ${idx + 1} (ex: Mordida)`}
+                          placeholder={
+                            npcTipo === 'NPC'
+                              ? 'Ação (ex: Medicina / Primeiros Socorros)'
+                              : `Ataque ${idx + 1} (ex: Mordida)`
+                          }
                           value={atq.nome}
                           onChange={(e) =>
                             setNpcAtaques((prev) =>
@@ -2904,7 +2928,7 @@ export function App() {
                         />
                         <input
                           type="text"
-                          placeholder={ehSistemaD20 ? '1d20+5' : '2d6+3'}
+                          placeholder={ehSistemaD20 ? 'Teste (1d20+5)' : 'Teste (2d6+3)'}
                           value={atq.formulaAcerto}
                           onChange={(e) =>
                             setNpcAtaques((prev) =>
@@ -2917,7 +2941,7 @@ export function App() {
                         />
                         <input
                           type="text"
-                          placeholder="Dano (ex: 2d6+3)"
+                          placeholder={npcTipo === 'NPC' ? 'Cura (1d8+2)' : 'Dano (2d6+3)'}
                           value={atq.dano}
                           onChange={(e) =>
                             setNpcAtaques((prev) =>
@@ -2934,7 +2958,7 @@ export function App() {
                             setNpcAtaques((prev) => prev.filter((_, i) => i !== idx))
                           }
                           className="col-span-1 rounded-lg bg-zinc-900 text-xs font-bold text-zinc-500 hover:text-red-400"
-                          title="Remover ataque"
+                          title="Remover"
                         >
                           ✕
                         </button>
@@ -2945,7 +2969,7 @@ export function App() {
                   <div className="flex flex-wrap gap-2">
                     <input
                       type="text"
-                      placeholder="Habilidades, passivas ou notas rápidas..."
+                      placeholder="Habilidades, especialidades ou notas rápidas..."
                       value={npcNotas}
                       onChange={(e) => setNpcNotas(e.target.value)}
                       className={`flex-1 rounded-xl border px-3 py-2 text-xs ${tema.inputBg}`}
@@ -2976,7 +3000,15 @@ export function App() {
                       const npcRaw = npc as PersonagemDTO & Record<string, unknown>;
                       const dadosNpc = extrairDadosFicha(npcRaw);
                       const tipoLabel = String(npcRaw.tipo || 'MONSTRO').toUpperCase();
+                      const ehNpcAliado = tipoLabel === 'NPC';
                       const ehAlvo = npc.id !== undefined && npc.id === alvoSelecionadoId;
+
+                      const chaveEntidade = String(npc.id ?? `${npc.nome}-${idx}`);
+                      const chaveJogadorAlvo = alvosPorEntidadeMestre[chaveEntidade] || '';
+                      const jogadorAlvo =
+                        fichasJogadores.find(
+                          (j, jIdx) => String(j.id ?? `${j.nome}-${jIdx}`) === chaveJogadorAlvo
+                        ) || null;
 
                       return (
                         <div
@@ -2990,12 +3022,12 @@ export function App() {
                               <div className="flex items-center gap-1.5">
                                 <span
                                   className={`rounded px-2 py-0.5 text-[10px] font-black uppercase ${
-                                    tipoLabel === 'MONSTRO'
-                                      ? 'bg-red-950 text-red-400'
-                                      : 'bg-blue-950 text-amber-300'
+                                    ehNpcAliado
+                                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/50'
+                                      : 'bg-red-950 text-red-400 border border-red-800/50'
                                   }`}
                                 >
-                                  {tipoLabel}
+                                  {ehNpcAliado ? 'NPC ALIADO' : 'MONSTRO'}
                                 </span>
                                 {dadosNpc.defesaNpc !== undefined && (
                                   <span className="rounded bg-black/60 px-2 py-0.5 text-[10px] font-bold text-amber-200">
@@ -3047,8 +3079,53 @@ export function App() {
                             )}
                           </div>
 
+                          {/* SELETOR DE JOGADOR ALVO (PARA MONSTRO ATACAR OU NPC AUXILIAR) */}
+                          {ehMestre && (
+                            <div
+                              className={`mt-2.5 rounded-xl border p-2.5 ${
+                                ehNpcAliado
+                                  ? 'border-emerald-700/50 bg-emerald-950/20'
+                                  : 'border-amber-500/40 bg-blue-950/40'
+                              }`}
+                            >
+                              <label
+                                className={`mb-1 block text-[10px] font-black uppercase tracking-wider ${
+                                  ehNpcAliado ? 'text-emerald-300' : 'text-amber-300'
+                                }`}
+                              >
+                                {ehNpcAliado
+                                  ? 'Selecionar Jogador para Auxiliar:'
+                                  : 'Selecionar Jogador Alvo para Atacar:'}
+                              </label>
+                              <select
+                                value={chaveJogadorAlvo}
+                                onChange={(e) =>
+                                  setAlvosPorEntidadeMestre((prev) => ({
+                                    ...prev,
+                                    [chaveEntidade]: e.target.value,
+                                  }))
+                                }
+                                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-bold ${tema.inputBg}`}
+                              >
+                                <option value="">
+                                  {fichasJogadores.length === 0
+                                    ? 'Nenhum jogador com ficha na mesa'
+                                    : '-- Escolha um jogador --'}
+                                </option>
+                                {fichasJogadores.map((jog, jIdx) => {
+                                  const chaveJog = String(jog.id ?? `${jog.nome}-${jIdx}`);
+                                  return (
+                                    <option key={chaveJog} value={chaveJog}>
+                                      {jog.nome} (PV: {jog.pvAtual}/{jog.pvMax})
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </div>
+                          )}
+
                           <div
-                            className={`mt-3 flex items-center justify-between rounded-xl border p-2.5 ${tema.subCardBg}`}
+                            className={`mt-2.5 flex items-center justify-between rounded-xl border p-2.5 ${tema.subCardBg}`}
                           >
                             <div>
                               <span className="block text-[10px] font-bold text-red-400">
@@ -3091,42 +3168,87 @@ export function App() {
                               {dadosNpc.ataquesNpc.map((atq, aIdx) => (
                                 <div
                                   key={aIdx}
-                                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${tema.subCardBg}`}
+                                  className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${tema.subCardBg}`}
                                 >
                                   <div>
                                     <span className="font-bold text-white">{atq.nome}</span>
                                     <span className="ml-1.5 font-mono text-[11px] text-amber-200/80">
-                                      ({atq.formulaAcerto} | Dano {atq.dano})
+                                      ({atq.formulaAcerto} | {ehNpcAliado ? 'Cura' : 'Dano'}{' '}
+                                      {atq.dano})
                                     </span>
                                   </div>
                                   {ehMestre && (
                                     <div className="flex gap-1">
                                       <button
                                         type="button"
-                                        onClick={() =>
-                                          rolarExpressaoNaMesa(
-                                            npc.nome,
-                                            `${atq.nome} (Acerto)`,
-                                            atq.formulaAcerto
-                                          )
-                                        }
-                                        className={`rounded px-2 py-1 text-[10px] ${tema.btnPrimario}`}
+                                        onClick={() => {
+                                          const acaoDesc = jogadorAlvo
+                                            ? ehNpcAliado
+                                              ? `${atq.nome} (Auxílio para ${jogadorAlvo.nome})`
+                                              : `${atq.nome} (Acerto contra ${jogadorAlvo.nome})`
+                                            : `${atq.nome} (${ehNpcAliado ? 'Teste' : 'Acerto'})`;
+                                          rolarExpressaoNaMesa(npc.nome, acaoDesc, atq.formulaAcerto);
+                                        }}
+                                        className={`rounded px-2 py-1 text-[10px] ${
+                                          ehNpcAliado
+                                            ? 'bg-emerald-600 font-bold text-white hover:bg-emerald-500'
+                                            : tema.btnPrimario
+                                        }`}
                                       >
-                                        Acerto
+                                        {ehNpcAliado ? 'Teste' : 'Acerto'}
                                       </button>
                                       {atq.dano && (
                                         <button
                                           type="button"
-                                          onClick={() =>
-                                            rolarExpressaoNaMesa(
-                                              npc.nome,
-                                              `${atq.nome} (Dano)`,
-                                              atq.dano
-                                            )
+                                          onClick={async () => {
+                                            if (ehNpcAliado) {
+                                              const rotuloCura = jogadorAlvo
+                                                ? `${atq.nome} (Cura/Apoio em ${jogadorAlvo.nome})`
+                                                : `${atq.nome} (Cura/Apoio)`;
+                                              const valorCura = await rolarExpressaoNaMesa(
+                                                npc.nome,
+                                                rotuloCura,
+                                                atq.dano
+                                              );
+                                              if (jogadorAlvo) {
+                                                await handleAlterarPvEntidade(
+                                                  jogadorAlvo as PersonagemDTO &
+                                                    Record<string, unknown>,
+                                                  valorCura
+                                                );
+                                              }
+                                            } else {
+                                              const rotuloDano = jogadorAlvo
+                                                ? `${atq.nome} (Dano em ${jogadorAlvo.nome})`
+                                                : `${atq.nome} (Dano)`;
+                                              const valorDano = await rolarExpressaoNaMesa(
+                                                npc.nome,
+                                                rotuloDano,
+                                                atq.dano
+                                              );
+                                              if (jogadorAlvo) {
+                                                await handleAlterarPvEntidade(
+                                                  jogadorAlvo as PersonagemDTO &
+                                                    Record<string, unknown>,
+                                                  -valorDano
+                                                );
+                                              }
+                                            }
+                                          }}
+                                          className={`rounded px-2 py-1 text-[10px] font-bold text-white ${
+                                            ehNpcAliado
+                                              ? 'bg-sky-600 hover:bg-sky-500'
+                                              : 'bg-red-600 hover:bg-red-700'
+                                          }`}
+                                          title={
+                                            jogadorAlvo
+                                              ? ehNpcAliado
+                                                ? `Rola e restaura PV de ${jogadorAlvo.nome}`
+                                                : `Rola e desconta PV de ${jogadorAlvo.nome}`
+                                              : 'Selecione um jogador acima para aplicar no PV'
                                           }
-                                          className="rounded bg-red-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-red-700"
                                         >
-                                          Dano
+                                          {ehNpcAliado ? 'Curar PV' : 'Dano'}
                                         </button>
                                       )}
                                     </div>
@@ -3501,7 +3623,6 @@ export function App() {
                 v,
               ]);
 
-          // Filtra rigorosamente as perícias conforme o sistema da campanha (2D6 vs D20)
           const entradasPericias = ehSistemaD20
             ? Object.entries(dados.pericias)
             : PERICIAS_2D6.map((nome) => [nome, Number(dados.pericias[nome] ?? 0)] as [string, number]);
